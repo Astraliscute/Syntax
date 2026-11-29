@@ -1,16 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
-import { existsSync, rmSync } from 'node:fs';
+import { rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 
-// Preserve the original 51 worker checks, using only packaged project assets.
 const project = fileURLToPath(new URL('../lua-vm/', import.meta.url));
 const runtimePath = join(project, 'luau-web.js');
-const temporaryRoot = existsSync('/tmp/opencode') ? '/tmp/opencode' : tmpdir();
-const testDirectory = await mkdtemp(join(temporaryRoot, 'syntax-luau-worker-'));
+const testDirectory = await mkdtemp(join(tmpdir(), 'syntax-luau-worker-'));
 const cleanupOnExit = () => rmSync(testDirectory, { recursive: true, force: true });
 process.once('exit', cleanupOnExit);
 

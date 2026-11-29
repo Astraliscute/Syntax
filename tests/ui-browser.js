@@ -1,13 +1,10 @@
 #!/usr/bin/env node
 'use strict';
 
-// Run with `node tests/ui-browser.js [--smoke] [--match=substring]`.
-// Uses an existing headless browser only; never installs or drives OS input.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createRequire } = require('node:module');
 const { pathToFileURL } = require('node:url');
 
 const project = path.resolve(__dirname, '..');
@@ -25,16 +22,14 @@ function findPlaywright() {
   const candidates = [process.env.PLAYWRIGHT_MODULE, 'playwright', 'playwright-core'];
   const nodeModules = path.resolve(path.dirname(process.execPath), '../lib/node_modules');
   for (const root of [nodeModules, '/usr/local/lib/node_modules', '/usr/lib/node_modules']) {
-    candidates.push(path.join(root, 'rea-agents/node_modules/playwright-core'));
+    for (const name of ['playwright', 'playwright-core']) candidates.push(path.join(root, name));
   }
   for (const name of candidates.filter(Boolean)) {
     try { return require(name); } catch (error) {
       if (error.code !== 'MODULE_NOT_FOUND') throw error;
     }
   }
-  // A global OpenCode install may carry its own browser driver.
-  try { return createRequire(path.join(nodeModules, 'opencode/package.json'))('playwright-core'); }
-  catch { throw new Error('No existing Playwright module found; set PLAYWRIGHT_MODULE.'); }
+  throw new Error('Playwright is required; set PLAYWRIGHT_MODULE.');
 }
 
 function findFirefox(firefox) {

@@ -13,7 +13,7 @@ import main as syntax
 
 class ExternalLaunchTests(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory(dir='/tmp/opencode')
+        temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.request = self.root / 'launch-page.json'

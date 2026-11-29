@@ -91,7 +91,7 @@ class LuaValidationTests(unittest.TestCase):
 
 class LuaFixture(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory(dir='/tmp/opencode')
+        temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         for name in ('windows_api', 'external_windows_api', 'foreground_process'):
@@ -693,7 +693,7 @@ class LuaManagerTests(LuaFixture):
 
 class LuaApiTests(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory(dir='/tmp/opencode')
+        temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.path = self.root / 'fixture.luau'
@@ -785,7 +785,7 @@ class LuaApiTests(unittest.TestCase):
 
     def test_temporary_write_failure_preserves_existing_file(self):
         self.path.write_text('original', encoding='utf-8')
-        with patch.object(Path, 'write_text', side_effect=OSError('Fixture failure')):
+        with patch.object(Path, 'write_bytes', side_effect=OSError('Fixture failure')):
             result = self.app.save_lua_script('replacement')
         self.assertFalse(result['ok'])
         self.assertEqual(self.path.read_text(encoding='utf-8'), 'original')

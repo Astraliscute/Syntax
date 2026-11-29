@@ -70,7 +70,7 @@ class NativeWindow:
 class CustomizeTests(unittest.TestCase):
 
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(dir='/tmp/opencode' if Path('/tmp/opencode').is_dir() else None)
+        self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.directory = Path(self.temporary.name)
         self.app = syntax.Api.__new__(syntax.Api)

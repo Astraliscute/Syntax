@@ -18,7 +18,7 @@ import main as syntax
 class ExternalUnlockTests(unittest.TestCase):
 
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(dir="/tmp/opencode" if Path("/tmp/opencode").is_dir() else None)
+        self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.app = syntax.Api(self.temp.name, controller=Mock())
         self.addCleanup(self.app.shutdown)

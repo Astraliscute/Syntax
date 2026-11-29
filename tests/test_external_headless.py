@@ -19,7 +19,7 @@ import main as syntax
 
 class ExternalHeadlessTests(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory(dir='/tmp/opencode')
+        temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.store = syntax.ExternalSettings(self.root)
@@ -315,7 +315,7 @@ class ExternalHeadlessTests(unittest.TestCase):
 
 class ExternalPackageTests(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory(dir='/tmp/opencode')
+        temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         source = 'value = 1\n'
