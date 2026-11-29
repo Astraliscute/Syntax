@@ -65,58 +65,14 @@ py -3 syntax.py
 
 ```
 
----
-
-> Want to upload an FFlag preset into Syntax? Join the [Syntax Discord Server](https://www.google.com/url?sa=E&source=gmail&q=https://discord.gg/98HWke3zMg).
-
----
-
-### Offsets and Built-In Offset Dumper
-
-* **Default Source (`offsets.theo`)** — Uses `offsets.theo` out of the box.
-* **Local Offset Dumper** — Built-in local dumper by **Syscall** to dump offsets directly from your Roblox client.
-
-#### How Offset Dumping Works
-
-You can also dump offsets directly from your Roblox client so FFlag injection stays available.
-
-1. Start Roblox.
-2. Go to the **Settings** tab and click **Dump offsets**.
-3. Wait for the saved count, or click **Cancel** to stop.
-4. Select **Local dump** to use your dump, or select **theo (default)** to switch back.
-
-Dumped offsets are saved to:
-
-```text
-%LOCALAPPDATA%\Syntax\offsets\
-
-```
-
----
-
-### Build and Verify
-
-* **Windows Build & Checks** — Run `--check`, `--test`, and `--build` via `syntax.py`.
-
-#### How to Build and Verify
-
-On Windows:
-
-```powershell
-python syntax.py --check
-python syntax.py --test
-python syntax.py --build
-
-```
-
-On Linux (with Wine and a Windows Python installation):
+On Linux, `pre-main.sh` opens `ui.html` in the default browser (Firefox if it is
+the default), skipping the native loading screen entirely. It works from any
+current directory and respects `BROWSER` if set:
 
 ```bash
-./compile.sh
-
+./pre-main.sh                       # Default browser
+BROWSER=firefox ./pre-main.sh       # Force Firefox
 ```
-
-> On Linux, you need Wine to build.
 
 ## Issues
 

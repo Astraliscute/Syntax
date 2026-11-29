@@ -26,9 +26,13 @@ jobs:
       - name: Install
         run: python -m pip install -r requirements.txt
       - name: Verify source
-        run: python syntax.py --check
+        run: python main.py --check
+      - name: Compile source
+        run: python -m compileall -q main.py
       - name: Test
-        run: python syntax.py --test
+        run: python main.py --test
+      - name: Test customization and external runtime
+        run: python -m unittest discover -s tests -p "test_*.py" -v
   build:
     name: Build Syntax.exe
     needs: check
@@ -47,11 +51,13 @@ jobs:
           pip install -r requirements.txt
       - name: Verify release version
         if: startsWith(github.ref, 'refs/tags/')
-        run: python -c "import os,syntax; assert syntax.version_key(os.environ['GITHUB_REF_NAME']) == syntax.version_key(syntax.VERSION), 'Release version mismatch'"
+        run: python -c "import os,main; assert os.environ['GITHUB_REF_NAME'] == main.release_version(main.VERSION), 'Release version mismatch'"
       - name: Verify source
-        run: python syntax.py --check
+        run: python main.py --check
+      - name: Compile source
+        run: python -m compileall -q main.py
       - name: Build Syntax.exe
-        run: python syntax.py --build
+        run: python main.py --build
       - name: Verify executable name
         shell: pwsh
         run: |
@@ -66,7 +72,7 @@ jobs:
         shell: pwsh
         run: Compress-Archive -LiteralPath "Syntax.exe" -DestinationPath "Syntax.exe.zip" -CompressionLevel Optimal -Force
       - name: Verify archive
-        run: python -c "import pathlib,tempfile,threading,syntax; directory=tempfile.TemporaryDirectory(); target=pathlib.Path(directory.name)/syntax.EXECUTABLE_NAME; assert syntax.extract_update_archive(syntax.UPDATE_ARCHIVE_NAME,target,threading.Event()) == syntax.executable_digest(syntax.EXECUTABLE_NAME); directory.cleanup()"
+        run: python -c "import pathlib,tempfile,threading,main; directory=tempfile.TemporaryDirectory(); target=pathlib.Path(directory.name)/main.EXECUTABLE_NAME; assert main.extract_update_archive(main.UPDATE_ARCHIVE_NAME,target,threading.Event()) == main.executable_digest(main.EXECUTABLE_NAME); directory.cleanup()"
       - name: Artifact
         uses: actions/upload-artifact@v4
         with:

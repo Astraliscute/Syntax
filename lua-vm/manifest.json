@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "runtime": "luau-web",
+  "version": "1.5.1",
+  "repository": "https://github.com/xNasuni/luau-web",
+  "commit": "32fe49f100dae9326ba7f11d3a477b820d153f23",
+  "sha256": "8bc7435d4818aad5ab0a2ad942730e574e8634d9b084ac834868610cc3623e24",
+  "heap_bytes": 67108864,
+  "timeout_seconds": 10
+}

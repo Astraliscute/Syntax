@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "archive": "[paste-co.de] zenV2 Rose.wtf External.rar",
+  "source_path": "rose.wtf/features/Explorer/assets/dex_icons.h",
+  "format": "PNG RGBA",
+  "count": 618,
+  "digest_algorithm": "sorted-name-sha256",
+  "sha256": "4e42323a1a84ec53ce8ba34ed30bf7696e60246ff10c050d7ff0654ceb31b0f8",
+  "spritesheets": ["ClassImages.png"],
+  "reviewed_only": ["credential collection", "authentication", "executors", "remote code", "touch interest"],
+  "included": ["class icons", "cache patterns", "projection", "target filters", "prediction", "player tools", "DataModel traversal"]
+}
