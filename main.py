@@ -2315,17 +2315,18 @@ class ExternalMemory:
                 camera = self.pointer_field(workspace, 'Workspace', 'CurrentCamera')
                 if self.class_name(camera, True, True) != 'Camera':
                     camera = 0
-                loaded = self.field(datamodel, 'DataModel', 'GameLoaded', 'B', None) if self.offset('DataModel', 'GameLoaded') is not None else 1
+                loaded = self.field(datamodel, 'DataModel', 'GameLoaded', 'B', None) if self.offset('DataModel', 'GameLoaded') is not None else None
                 if loaded not in (0, 1):
-                    raise ValueError('GameLoaded flag unreadable' if loaded is None else 'Invalid GameLoaded flag')
+                    loaded = None
+                ready = loaded == 1 and bool(camera)
                 roots = {'datamodel': datamodel, 'workspace': workspace, 'players': players, 'visual': visual,
                     'camera': camera, 'lighting': self.find(datamodel, 'Lighting', True, True),
-                    'local_player': self.pointer_field(players, 'Player', 'LocalPlayer'), 'loaded': loaded == 1,
+                    'local_player': self.pointer_field(players, 'Player', 'LocalPlayer'), 'loaded': bool(camera) and loaded != 0,
                     'place_id': self.field(datamodel, 'DataModel', 'PlaceId'), 'game_id': self.field(datamodel, 'DataModel', 'GameId')}
             except (OSError, ValueError) as error:
                 failures.append(str(error))
                 continue
-            if loaded == 1 and camera:
+            if ready:
                 return roots
             if fallback is None:
                 fallback = roots
@@ -2811,10 +2812,9 @@ class ExternalPlayerCache:
             self.root_at = now
             self.players = tuple(child for child in memory.all_children(roots['players']) if memory.class_name(child) == 'Player')
         roots = self.roots
-        loaded = memory.field(roots['datamodel'], 'DataModel', 'GameLoaded', 'B', None) if memory.offset('DataModel', 'GameLoaded') is not None else roots['loaded']
+        loaded = memory.field(roots['datamodel'], 'DataModel', 'GameLoaded', 'B', None) if memory.offset('DataModel', 'GameLoaded') is not None else None
         if loaded not in (0, 1):
-            self.root_at = -math.inf
-            raise ValueError('GameLoaded flag unreadable' if loaded is None else 'Invalid GameLoaded flag')
+            loaded = int(bool(roots['camera']))
         if not loaded or not roots['camera']:
             self.root_at = -math.inf
             raise ValueError('Roblox game loading' if not loaded else 'Camera not ready')
@@ -11384,18 +11384,20 @@ def run_tests():
             self.assertEqual(len(pages), 64)
             self.assertEqual(sum(size for address, size in pages), 16384 * 16)
 
-        def test_unreadable_loaded_flag_is_not_loading(self):
+        def test_unreadable_loaded_flag_uses_verified_camera(self):
             loaded = self.process.datamodel + self.process.offset('DataModel', 'GameLoaded')
             read = self.process.read
             with patch.object(self.process, 'read', side_effect=lambda address, size: None if address == loaded else read(address, size)):
-                with self.assertRaisesRegex(ValueError, 'GameLoaded flag unreadable'):
-                    self.memory.roots()
+                roots = self.memory.roots()
+            self.assertEqual(roots['datamodel'], self.process.datamodel)
+            self.assertTrue(roots['loaded'])
 
-        def test_invalid_loaded_flag_is_rejected(self):
+        def test_invalid_loaded_flag_uses_verified_camera(self):
             for value in (2, 255):
                 self.process.set(self.process.datamodel + self.process.offset('DataModel', 'GameLoaded'), value, 'B')
-                with self.assertRaisesRegex(ValueError, 'Invalid GameLoaded flag'):
-                    self.memory.roots()
+                roots = self.memory.roots()
+                self.assertEqual(roots['datamodel'], self.process.datamodel)
+                self.assertTrue(roots['loaded'])
 
         def test_unloaded_root_remains_unloaded(self):
             self.process.set(self.process.datamodel + self.process.offset('DataModel', 'GameLoaded'), 0, 'B')
@@ -12040,28 +12042,25 @@ def run_tests():
             self.assertEqual(self.engine.snapshot()['state'], 'loading')
             self.assertEqual(self.engine.snapshot()['entities'], ())
 
-        def test_unreadable_loaded_flag_reports_error(self):
+        def test_unreadable_loaded_flag_uses_verified_camera(self):
             self.engine.tick(1)
             loaded = self.process.datamodel + self.process.offset('DataModel', 'GameLoaded')
             read = self.process.read
             with patch.object(self.process, 'read', side_effect=lambda address, size: None if address == loaded else read(address, size)):
                 self.engine.tick(1.04)
             snapshot = self.engine.snapshot()
-            self.assertEqual(snapshot['state'], 'error')
-            self.assertEqual(snapshot['message'], 'GameLoaded flag unreadable')
-            self.assertEqual(external_status_message(snapshot), 'GameLoaded flag unreadable')
-            self.assertEqual(snapshot['entities'], ())
-            self.assertEqual(self.engine.cache.root_at, -math.inf)
+            self.assertEqual(snapshot['state'], 'ready')
+            self.assertEqual(len(snapshot['entities']), 2)
+            self.assertNotEqual(self.engine.cache.root_at, -math.inf)
             self.assertEqual(self.process.writes, [])
-            self.engine.tick(1.08)
-            self.assertEqual(self.engine.snapshot()['state'], 'ready')
 
-        def test_invalid_loaded_flag_reports_error(self):
+        def test_invalid_loaded_flag_uses_verified_camera(self):
             self.process.set(self.process.datamodel + self.process.offset('DataModel', 'GameLoaded'), 2, 'B')
             self.engine.tick(1)
-            self.assertEqual(self.engine.snapshot()['state'], 'error')
-            self.assertEqual(self.engine.snapshot()['message'], 'Invalid GameLoaded flag')
-            self.assertEqual(self.engine.snapshot()['entities'], ())
+            snapshot = self.engine.snapshot()
+            self.assertEqual(snapshot['state'], 'ready')
+            self.assertEqual(len(snapshot['entities']), 2)
+            self.assertEqual(self.process.writes, [])
 
         def test_missing_camera_keeps_loading_detail(self):
             self.process.set(self.process.workspace + self.process.offset('Workspace', 'CurrentCamera'), 0)
