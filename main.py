@@ -31,6 +31,16 @@ import hashlib
 import faulthandler
 import logging
 from logging.handlers import RotatingFileHandler
+
+def application_build_id():
+    path = Path(sys.executable if getattr(sys, 'frozen', False) else __file__)
+    digest = hashlib.sha256()
+    with path.open('rb') as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+APP_BUILD_ID = application_build_id()
 THEO_URL = 'https://offsets.imtheo.lol/fflags.hpp'
 REPOSITORY = 'Astraliscute/Syntax'
 RAW_ROOT = f'https://raw.githubusercontent.com/{REPOSITORY}'
@@ -1360,6 +1370,10 @@ def external_runtime(directory):
             return {}
         if not isinstance(data.get('session'), str) or not re.fullmatch('[a-f0-9]{32}', data['session']):
             return {}
+        build_id = data.get('build_id', '')
+        if not isinstance(build_id, str) or build_id and not re.fullmatch('[a-f0-9]{64}', build_id):
+            return {}
+        data['build_id'] = build_id
         if data.get('closing'):
             return {}
         if type(data.get('standalone')) is not bool or type(data.get('created')) not in (int, float) or not 0 <= time.time() - data['created'] < 5:
@@ -1415,6 +1429,7 @@ class ExternalRuntime:
     def publish(self, now=None):
         self.published = time.monotonic() if now is None else now
         atomic_json(self.directory / 'runtime.json', {'pid': os.getpid(), 'session': self.session,
+            'build_id': APP_BUILD_ID,
             'standalone': self.standalone, 'closing': self.closing, 'created': time.time()}, indent=None)
 
     def update(self, now, force=False):
@@ -1461,6 +1476,7 @@ class ExternalManager:
         self.channel = None
         self.runtime = {}
         self.lua_pending = 0
+        self.stale_pid = 0
 
     @staticmethod
     def supported():
@@ -1508,8 +1524,24 @@ class ExternalManager:
         self.runtime = {}
 
     def _running(self):
+        if self.stale_pid:
+            if parent_alive(self.stale_pid):
+                self.stop_path.parent.mkdir(parents=True, exist_ok=True)
+                self.stop_path.touch()
+                return True
+            self.stale_pid = 0
+            self.stop_path.unlink(missing_ok=True)
         runtime = external_runtime(self.directory)
         if runtime:
+            if not runtime['standalone'] and runtime['build_id'] != APP_BUILD_ID:
+                self.stale_pid = runtime['pid']
+                self.runtime = runtime
+                if self.session != runtime['session'] or self.channel is None:
+                    self.session = runtime['session']
+                    self.channel = ExternalUiChannel(self.directory, self.session)
+                self.stop_path.parent.mkdir(parents=True, exist_ok=True)
+                self.stop_path.touch()
+                return True
             self.runtime = runtime
             if self.session != runtime['session'] or self.channel is None:
                 self.session = runtime['session']
@@ -1559,6 +1591,9 @@ class ExternalManager:
                     return
             try:
                 if process is None:
+                    if self.stale_pid and parent_alive(self.stale_pid):
+                        self.stop_path.parent.mkdir(parents=True, exist_ok=True)
+                        self.stop_path.touch()
                     return
                 self.stop_path.parent.mkdir(parents=True, exist_ok=True)
                 self.stop_path.touch()
@@ -12265,6 +12300,35 @@ def run_tests():
             self.assertEqual(struct.unpack('<f', process.read(address, 4))[0], 16)
 
     class ExternalRuntimeTests(unittest.TestCase):
+
+        def test_runtime_metadata_identifies_the_application_build(self):
+            with tempfile.TemporaryDirectory() as directory:
+                runtime = ExternalRuntime(directory, session='a' * 32)
+                try:
+                    metadata = config_json((Path(directory) / 'external' / 'runtime.json').read_bytes())
+                    self.assertEqual(metadata['build_id'], APP_BUILD_ID)
+                    with patch.object(sys, 'platform', 'win32'), patch.object(syntax, 'parent_alive', return_value=True):
+                        self.assertEqual(external_runtime(directory)['build_id'], APP_BUILD_ID)
+                finally:
+                    runtime.close()
+
+        def test_manager_stops_a_stale_companion_before_restarting(self):
+            with tempfile.TemporaryDirectory() as directory:
+                manager = ExternalManager(directory, Path(__file__))
+                stale = {'pid': 1234, 'session': 'a' * 32, 'standalone': False,
+                    'build_id': '0' * 64, 'created': time.time()}
+                with patch.object(sys, 'platform', 'win32'), \
+                    patch.object(syntax, 'external_runtime', return_value=stale), \
+                    patch.object(syntax, 'parent_alive', return_value=True):
+                    self.assertTrue(manager._running())
+                self.assertEqual(manager.stale_pid, 1234)
+                self.assertTrue(manager.stop_path.is_file())
+                with patch.object(sys, 'platform', 'win32'), \
+                    patch.object(syntax, 'external_runtime', return_value={}), \
+                    patch.object(syntax, 'parent_alive', return_value=False):
+                    self.assertFalse(manager._running())
+                self.assertEqual(manager.stale_pid, 0)
+                self.assertFalse(manager.stop_path.exists())
 
         @unittest.skipIf(getattr(sys, 'frozen', False), 'Source file required')
         def test_external_settings_have_no_credits(self):
