@@ -49,6 +49,69 @@ MAX_OFFSETS = 100000
 SOURCE_PREFIXES = ('DFFlag', 'FFlag', 'DFFloat', 'FFloat', 'DFString', 'FString', 'DFInt', 'FInt', 'DFLog', 'FLog')
 NAME_RE = re.compile('[A-Za-z_][A-Za-z0-9_]{0,159}\\Z')
 SOURCE_OFFSET_RE = re.compile('(?:uintptr_t|uint64_t)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*0x([0-9a-fA-F]{1,16})\\s*;')
+ROBLOX_VERSION_RE = re.compile(r'version-[a-f0-9]{8,64}\Z', re.I)
+
+def roblox_version_from_path(path):
+    parts = re.split(r'[\\/]', os.fspath(path))
+    if parts[-1].casefold() != 'robloxplayerbeta.exe':
+        return ''
+    return next((part.lower() for part in reversed(parts[:-1]) if ROBLOX_VERSION_RE.fullmatch(part)), '')
+
+def running_roblox_paths():
+    if sys.platform != 'win32':
+        return []
+    _, kernel = windows_api()
+    result = []
+    for pid in find_roblox_processes():
+        handle = kernel.OpenProcess(0x1000, False, pid)
+        path = ctypes.create_unicode_buffer(32768)
+        size = wintypes.DWORD(len(path))
+        try:
+            readable = handle and kernel.QueryFullProcessImageNameW(handle, 0, path, ctypes.byref(size))
+            result.append({'pid': pid, 'path': path.value if readable else ''})
+        finally:
+            if handle:
+                kernel.CloseHandle(handle)
+    return result
+
+def installed_roblox_paths():
+    if sys.platform != 'win32':
+        return []
+    bases = [Path(os.environ.get('LOCALAPPDATA', Path.home() / 'AppData' / 'Local'))]
+    bases.extend(Path(os.environ[name]) for name in ('ProgramFiles', 'ProgramFiles(x86)') if os.environ.get(name))
+    result = []
+    for base in dict.fromkeys(bases):
+        root = base / 'Roblox' / 'Versions'
+        try:
+            directories = list(root.iterdir())
+        except FileNotFoundError:
+            continue
+        for directory in directories:
+            if not ROBLOX_VERSION_RE.fullmatch(directory.name):
+                continue
+            path = directory / 'RobloxPlayerBeta.exe'
+            if path.is_file():
+                result.append({'path': str(path), 'modified': directory.stat().st_mtime_ns})
+    return result
+
+def detect_roblox_version():
+    running = running_roblox_paths()
+    if running:
+        versions = {roblox_version_from_path(item['path']) for item in running}
+        if '' in versions:
+            raise ValueError('Roblox version unavailable')
+        if len(versions) != 1:
+            raise ValueError('Multiple Roblox versions running')
+        return {**running[0], 'version': versions.pop(), 'target': 'running'}
+    installed = installed_roblox_paths()
+    if not installed:
+        raise ValueError('Roblox version unavailable')
+    newest = max(item['modified'] for item in installed)
+    candidates = [item for item in installed if item['modified'] == newest]
+    versions = {roblox_version_from_path(item['path']) for item in candidates}
+    if '' in versions or len(versions) != 1:
+        raise ValueError('Roblox installation ambiguous')
+    return {'version': versions.pop(), 'path': candidates[0]['path'], 'pid': 0, 'target': 'installed'}
 
 def source_clean_name(name):
     return next((name[len(prefix):] for prefix in SOURCE_PREFIXES if name.startswith(prefix)), name)
@@ -119,19 +182,24 @@ def validate_offsets(document):
 def parse_theo(text):
     if len(text.encode('utf-8')) > DOWNLOAD_MAX_BYTES:
         raise ValueError('Offsets too large')
-    section = re.search('namespace\\s+FFlags\\s*\\{([^{}]*)\\}', text, re.S)
-    if not section:
+    versions = set(item.lower() for item in re.findall(r'(?<![\w-])version-[a-fA-F0-9]{8,64}(?![\w-])', text))
+    if len(versions) > 1:
+        raise ValueError('Roblox version ambiguous')
+    text = re.sub(r'("(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')|//[^\r\n]*|/\*.*?\*/',
+        lambda match: match[1] or ' ', text, flags=re.S)
+    sections = re.findall('namespace\\s+FFlags\\s*\\{([^{}]*)\\}', text, re.S)
+    if not sections:
         raise ValueError('FFlags namespace missing')
     flags = {}
-    for name, rva in SOURCE_OFFSET_RE.findall(section.group(1)):
-        rva = int(rva, 16)
-        if name in flags and flags[name] != rva:
-            raise ValueError('Conflicting flag offsets')
-        flags[name] = rva
-    version = re.search(r'(?<![\w-])version-[a-fA-F0-9]{8,64}(?![\w-])', text)
+    for section in sections:
+        for name, rva in SOURCE_OFFSET_RE.findall(section):
+            rva = int(rva, 16)
+            if name in flags and flags[name] != rva:
+                raise ValueError('Conflicting flag offsets')
+            flags[name] = rva
     container = re.search('namespace\\s+FFlagList\\s*\\{([^{}]*)\\}', text, re.S)
     layout = {name: int(rva, 16) for name, rva in SOURCE_OFFSET_RE.findall(container.group(1))} if container else {}
-    return validate_offsets({'schema': 1, 'source': 'theo', 'version': version.group(0) if version else '', 'flags': flags, 'layout': layout, 'created': time.time()})
+    return validate_offsets({'schema': 1, 'source': 'theo', 'version': versions.pop() if versions else '', 'flags': flags, 'layout': layout, 'created': time.time()})
 
 def matches_identity(document, identity):
     if document.get('source') == 'local':
@@ -139,40 +207,73 @@ def matches_identity(document, identity):
     return bool(identity and identity.get('version') and (document.get('version') == identity['version'].lower()))
 
 def download_version_offsets(url, version, parse, get=None, cancel=None):
-    if version and (not isinstance(version, str) or not re.fullmatch('version-[a-fA-F0-9]{8,64}', version)):
+    if not isinstance(version, str) or not ROBLOX_VERSION_RE.fullmatch(version):
         raise ValueError('Roblox version unavailable')
-    version = version.lower() if version else ''
-    urls = (url,)
-    if version:
-        base, name = url.rsplit('/', 1)
-        urls = (base + '/' + version + '/' + name,)
-    failure = None
-    deadline = time.monotonic() + 25
-    for address in urls:
-        try:
-            document = parse(download(address, get, cancel, deadline=deadline).decode('utf-8-sig'))
-            if version and document['version'] != version:
-                raise ValueError('Offsets unavailable for Roblox ' + version)
-            return document
-        except (OSError, ValueError, RuntimeError, requests.RequestException) as error:
-            if cancel and cancel.is_set():
-                raise
-            if version and isinstance(error, requests.HTTPError) and error.response is not None and error.response.status_code in (404, 410):
-                error = ValueError('Offsets unavailable for Roblox ' + version)
-            failure = failure or error
-    raise failure
+    version = version.lower()
+    base, name = url.rsplit('/', 1)
+    try:
+        document = parse(download(base + '/' + version + '/' + name, get, cancel).decode('utf-8-sig'))
+    except requests.HTTPError as error:
+        if error.response is not None and error.response.status_code in (404, 410):
+            raise ValueError('Offsets unavailable for Roblox ' + version) from error
+        raise
+    if cancel and cancel.is_set():
+        raise RuntimeError('Download cancelled')
+    if document['version'] != version or document.get('source') != 'theo':
+        raise ValueError('Offsets unavailable for Roblox ' + version)
+    return document
 
 class OffsetStore:
 
-    def __init__(self, directory, source='theo', get=None):
-        self.directory = Path(directory) / 'offsets'
+    def __init__(self, directory, source='theo', get=None, detect=None):
+        self._temporary = tempfile.TemporaryDirectory(prefix='syntax-offsets-')
+        self.directory = Path(self._temporary.name) / 'offsets'
         self.source = source
         self._get = get
+        self._detect = detect
         self._lock = threading.RLock()
+        self._state_lock = threading.Lock()
         self._cached = {}
         self._at = {}
+        self._failures = {}
         self.cancel = threading.Event()
         self.revision = 0
+        self._state = {'state': 'waiting', 'message': 'Detecting Roblox version', 'version': '',
+            'target': '', 'source': source, 'temporary': True, 'count': 0}
+
+    def _status(self, **values):
+        with self._state_lock:
+            self._state.update(values)
+
+    def snapshot(self):
+        with self._state_lock:
+            return self._state.copy()
+
+    def target_identity(self):
+        if self.cancel.is_set():
+            raise RuntimeError('Download cancelled')
+        try:
+            identity = (self._detect or detect_roblox_version)()
+            version = identity.get('version') if isinstance(identity, dict) else None
+            if not isinstance(version, str) or not ROBLOX_VERSION_RE.fullmatch(version):
+                raise ValueError('Roblox version unavailable')
+            identity = {**identity, 'version': version.lower()}
+        except (OSError, ValueError, RuntimeError) as error:
+            self._status(state='unavailable', message=str(error), version='', target='', count=0)
+            raise
+        if self.snapshot()['version'] != identity['version']:
+            self._status(state='resolving', message='Resolving Roblox offsets', count=0)
+        self._status(version=identity['version'], target=identity.get('target', 'running'))
+        return identity
+
+    def close(self):
+        self.cancel.set()
+        with self._lock:
+            self._cached.clear()
+            self._at.clear()
+            self._failures.clear()
+            self._temporary.cleanup()
+            self._status(state='closed', message='Application is closing', count=0)
 
     def set_source(self, source):
         if source not in ('theo', 'local'):
@@ -181,55 +282,71 @@ class OffsetStore:
             if source != self.source:
                 self.source = source
                 self.revision += 1
+                self._status(state='resolving', message='Resolving Roblox offsets', source=source, count=0)
 
     def document(self, identity=None, force=False):
+        if self.cancel.is_set():
+            raise RuntimeError('Download cancelled')
+        identity = self.target_identity() if identity is None else identity
+        version = identity.get('version') if isinstance(identity, dict) else None
+        if not isinstance(version, str) or not ROBLOX_VERSION_RE.fullmatch(version):
+            self._status(state='unavailable', message='Roblox version unavailable', version='', count=0)
+            raise ValueError('Roblox version unavailable')
+        version = version.lower()
+        self._status(version=version, target=identity.get('target', 'running'))
         with self._lock:
             if self.cancel.is_set():
                 raise RuntimeError('Download cancelled')
             source = self.source
             if source == 'local':
-                if identity:
+                if 'timestamp' in identity and 'image_size' in identity:
                     key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:24]
                     path = self.directory / (key + '.json')
                 else:
                     path = self.directory / 'latest.json'
                 if not path.exists() or path.stat().st_size > DOWNLOAD_MAX_BYTES:
+                    self._status(state='unavailable', message='Dump offsets first', count=0)
                     raise ValueError('Dump offsets first')
                 document = validate_offsets(config_json(read_limited(path, DOWNLOAD_MAX_BYTES)))
-                if identity and (not matches_identity(document, identity)):
+                if document['source'] != 'local' or document['version'] != version or ('timestamp' in identity and not matches_identity(document, identity)):
+                    self._status(state='unavailable', message='Dump this Roblox version', count=0)
                     raise ValueError('Dump this Roblox version')
+                self._status(state='ready', message='Offsets ready', source=source, count=len(document['flags']))
                 return document
-            version = identity.get('version', '') if identity is not None else ''
-            if identity is not None and (not isinstance(version, str) or not re.fullmatch('version-[a-fA-F0-9]{8,64}', version)):
-                raise ValueError('Roblox version unavailable')
-            version = version.lower()
-            key = version or source
-            if not force and key in self._cached and (time.monotonic() - self._at.get(key, 0) < 600):
-                return self._cached[key]
+            key = version
+            if not force and key in self._cached and time.monotonic() - self._at.get(key, 0) < 600:
+                document = validate_offsets(copy.deepcopy(self._cached[key]))
+                if document['version'] == version and document['source'] == source:
+                    self._status(state='ready', message='Offsets ready', source=source, count=len(document['flags']))
+                    return document
+            failure = self._failures.get(key)
+            if not force and failure and time.monotonic() - failure[0] < 30:
+                self._status(state='unavailable', message=str(failure[1]), source=source, count=0)
+                raise failure[1]
             path = self.directory / (key + '.json')
+            self._status(state='resolving', message='Resolving Roblox offsets', source=source, count=0)
             try:
                 document = download_version_offsets(THEO_URL, version, parse_theo, self._get, self.cancel)
                 atomic_json(path, document)
             except (requests.RequestException, ValueError, OSError) as error:
+                self._failures[key] = (time.monotonic(), error)
+                self._status(state='unavailable', message=str(error), count=0)
                 if force:
                     raise
-                cached_path = path if path.is_file() else self.directory / 'theo.json'
                 try:
-                    document = validate_offsets(config_json(read_limited(cached_path, DOWNLOAD_MAX_BYTES)))
+                    document = validate_offsets(config_json(read_limited(path, DOWNLOAD_MAX_BYTES)))
                 except (OSError, ValueError):
                     raise error
-                if document['source'] != source or version and document['version'] != version:
+                if document['source'] != source or document['version'] != version:
                     raise error
-                if version and cached_path != path:
-                    try:
-                        atomic_json(path, document)
-                    except OSError as cache_error:
-                        import logging
-                        logging.getLogger('syntax').warning('Offset cache failed (%s): %s', version, cache_error)
+            if self.cancel.is_set():
+                raise RuntimeError('Download cancelled')
             self._cached[key] = document
             self._at[key] = time.monotonic()
+            self._failures.pop(key, None)
+            self._status(state='ready', message='Offsets ready', source=source, count=len(document['flags']))
             self.revision += 1
-            return document
+            return copy.deepcopy(document)
 
     def save_dump(self, document):
         validate_offsets(document)
@@ -240,6 +357,8 @@ class OffsetStore:
             raise ValueError('Offsets dump too large')
         key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:24]
         with self._lock:
+            if self.cancel.is_set():
+                raise RuntimeError('Download cancelled')
             path = self.directory / (key + '.json')
             lines = ['#pragma once', '#include <cstdint>', 'namespace FFlags {']
             lines.extend((f'    inline constexpr uintptr_t {name}=0x{rva:X};' for name, rva in sorted(document['flags'].items())))
@@ -1135,6 +1254,12 @@ class ExternalUiChannel:
         self.state_at = -math.inf
         self.state_checked = -math.inf
         self.command_at = 0
+        self.received_state = None
+        self.received_signature = None
+        self.received_lock = threading.RLock()
+        self.waiting_state = {'state': 'waiting', 'message': 'Waiting for Roblox', 'players': [], 'selected': 0,
+            'writes': False, 'explorer': empty_external_explorer(), 'menu_open': False}
+        self.waiting_body = json.dumps(self.waiting_state).encode()
 
     def controls_view(self, active):
         now = time.monotonic()
@@ -1163,15 +1288,67 @@ class ExternalUiChannel:
                 'revision': key, 'data': data}, indent=None)
             self.state_at, self.state_key = now, key
 
+    def _read_state(self):
+        path = self.directory / 'state.json'
+
+        def signature():
+            status = path.stat()
+            return str(path), self.session, status.st_dev, status.st_ino, status.st_size, status.st_mtime_ns, status.st_ctime_ns
+
+        with self.received_lock:
+            decoded = None
+            for attempt in range(3):
+                try:
+                    current = signature()
+                    if current != self.received_signature:
+                        value = config_json(read_limited(path, 4 * 1024 * 1024))
+                        if current != signature():
+                            continue
+                        valid = (isinstance(value, dict) and value.get('session') == self.session
+                            and type(value.get('created')) in (int, float) and 0 <= value['created'] <= 1e12
+                            and math.isfinite(value['created'])
+                            and isinstance(value.get('data'), dict))
+                        revision = value.get('revision') if valid else None
+                        if not isinstance(revision, str) or not re.fullmatch('[a-f0-9]{32}', revision):
+                            valid = False
+                        if valid:
+                            containers = [value['data']]
+                            for depth in range(64):
+                                following = []
+                                for container in containers:
+                                    children = container.values() if type(container) is dict else container
+                                    for item in children:
+                                        kind = type(item)
+                                        if kind is dict or kind is list:
+                                            following.append(item)
+                                if not following:
+                                    break
+                                containers = following
+                            else:
+                                raise ValueError('External state nested too deeply')
+                            body = json.dumps(value['data'], sort_keys=True, allow_nan=False).encode()
+                            actual = hashlib.blake2b(body, digest_size=16).hexdigest()
+                            valid = revision == actual
+                        self.received_signature = current
+                        self.received_state = {'created': value['created'], 'revision': revision, 'body': body} if valid else None
+                        decoded = value['data'] if valid else None
+                    value = self.received_state
+                    if value is not None and 0 <= time.time() - value['created'] < 5:
+                        return value['revision'], value['body'], decoded
+                    break
+                except (OSError, ValueError, TypeError, RecursionError):
+                    self.received_signature = self.received_state = None
+                    break
+            return 'waiting', self.waiting_body, None
+
     def state(self):
-        try:
-            value = config_json(read_limited(self.directory / 'state.json', 4 * 1024 * 1024))
-            if value.get('session') == self.session and 0 <= time.time() - value.get('created', 0) < 5 and isinstance(value.get('data'), dict):
-                return value['data']
-        except (OSError, ValueError, TypeError):
-            pass
-        return {'state': 'waiting', 'message': 'Waiting for Roblox', 'players': [], 'selected': 0,
-            'writes': False, 'explorer': empty_external_explorer(), 'menu_open': False}
+        with self.received_lock:
+            try:
+                revision, body, decoded = self._read_state()
+                return decoded if decoded is not None else json.loads(body)
+            except (ValueError, TypeError, RecursionError):
+                self.received_signature = self.received_state = None
+                return json.loads(self.waiting_body)
 
     def send_command(self, action, values):
         pending = self.directory / 'commands'
@@ -1477,6 +1654,11 @@ class ExternalManager:
         self.runtime = {}
         self.lua_pending = 0
         self.stale_pid = 0
+        self._view_schema = [group for group in external_ui_schema() if group['tab'] != 'settings']
+        self._view_schema_key = hashlib.blake2b(json.dumps(self._view_schema, sort_keys=True,
+            allow_nan=False).encode(), digest_size=16).hexdigest()
+        self._view_token = None
+        self._view_revision = ''
 
     @staticmethod
     def supported():
@@ -1626,7 +1808,7 @@ class ExternalManager:
                 except (OSError, RuntimeError) as error:
                     self.retry_at = time.monotonic() + 10
                     messages.extend(('[!] External companion failed', '[!] ' + str(error)))
-            running = self._running()
+                running = self._running()
             detail = {}
             if running:
                 try:
@@ -1660,13 +1842,31 @@ class ExternalManager:
             config = self.settings.read()
             if self._running() and self.channel:
                 self.channel.controls_view(active)
-                snapshot = self.channel.state()
+                snapshot_key, snapshot_body, decoded = self.channel._read_state()
+                source = str(self.channel.directory), self.channel.session
             else:
                 snapshot = {'state': 'waiting', 'message': 'Waiting for Roblox', 'players': [], 'selected': 0,
                     'writes': False, 'explorer': empty_external_explorer(), 'menu_open': False}
-            data = {'settings': config, 'snapshot': snapshot, 'schema': [group for group in external_ui_schema() if group['tab'] != 'settings']}
-            key = hashlib.blake2b(json.dumps(data, sort_keys=True, allow_nan=False).encode(), digest_size=16).hexdigest()
-            return {'ok': True, 'revision': key, 'data': data if key != revision else None}
+                snapshot_body = json.dumps(snapshot).encode()
+                decoded = snapshot
+                snapshot_key, source = 'waiting', None
+            settings_key = hashlib.blake2b(json.dumps(config, sort_keys=True,
+                allow_nan=False).encode(), digest_size=16).hexdigest()
+            token = source, snapshot_key, settings_key, self._view_schema_key
+            if token != self._view_token:
+                self._view_revision = hashlib.blake2b(json.dumps(token).encode(), digest_size=16).hexdigest()
+                self._view_token = token
+            data = None
+            if self._view_revision != revision:
+                try:
+                    snapshot = decoded if decoded is not None else json.loads(snapshot_body)
+                except (ValueError, TypeError, RecursionError):
+                    snapshot = json.loads(self.channel.waiting_body)
+                    self._view_token = source, 'waiting', settings_key, self._view_schema_key
+                    self._view_revision = hashlib.blake2b(json.dumps(self._view_token).encode(), digest_size=16).hexdigest()
+                if self._view_revision != revision:
+                    data = {'settings': config, 'snapshot': snapshot, 'schema': copy.deepcopy(self._view_schema)}
+            return {'ok': True, 'revision': self._view_revision, 'data': data}
 
     def set_setting(self, field, value):
         if not isinstance(field, str):
@@ -1981,7 +2181,8 @@ def parse_external_profile(content):
 class ExternalProfileStore:
 
     def __init__(self, directory, get=None):
-        self.directory = Path(directory) / 'external' / 'offsets'
+        self._temporary = tempfile.TemporaryDirectory(prefix='syntax-external-offsets-')
+        self.directory = Path(self._temporary.name) / 'offsets'
         self.get = get
         self.cancel = threading.Event()
         self.checked = -math.inf
@@ -1991,12 +2192,22 @@ class ExternalProfileStore:
         self.pending = {}
         self.lock = threading.RLock()
 
+    def close(self):
+        self.cancel.set()
+        with self.lock:
+            self.cached.clear()
+            self.attempted.clear()
+            self.failures.clear()
+            self._temporary.cleanup()
+
     def save(self, document):
         document = validate_external_profile(document)
         path = self.directory / (document['version'] + '.json')
         with self.lock:
+            if self.cancel.is_set():
+                raise RuntimeError('Download cancelled')
             atomic_json(path, document)
-            self.cached[document['version']] = document
+            self.cached[document['version']] = copy.deepcopy(document)
         return path
 
     def _download(self, version, pending):
@@ -2010,7 +2221,8 @@ class ExternalProfileStore:
                 self.failures.pop(version, None)
         except Exception as error:
             with self.lock:
-                self.failures[version] = error
+                if not self.cancel.is_set():
+                    self.failures[version] = error
             pending.set_exception(error)
         else:
             pending.set_result(document)
@@ -3813,6 +4025,9 @@ class ExternalEngine:
             finally:
                 if self.memory:
                     self.memory.close()
+                close = getattr(self.profiles, 'close', None)
+                if close:
+                    close()
         self.thread = threading.Thread(target=run, name='syntax-external-cache', daemon=True)
         self.thread.start()
 
@@ -3823,6 +4038,9 @@ class ExternalEngine:
             self.thread.join(timeout=3)
         elif self.memory:
             self.memory.close()
+        close = getattr(self.profiles, 'close', None)
+        if close:
+            close()
 
 _EXTERNAL_NATIVE = None
 
@@ -6082,7 +6300,7 @@ if sys.platform == 'win32':
     RVA_MIN = 1048576
     RVA_MAX = 268435456
     OFFSETS_CACHE_TTL = 600
-    _IMPORT_OFFSETS_CACHE = {'at': 0.0, 'names': set()}
+    _IMPORT_OFFSETS_CACHE = {'at': 0.0, 'names': set(), 'version': ''}
     _k32 = ctypes.WinDLL('kernel32', use_last_error=True)
     _ntdll = ctypes.WinDLL('ntdll', use_last_error=True)
     _k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
@@ -6151,21 +6369,15 @@ if sys.platform == 'win32':
     def fetch_importable_flag_names():
         if OFFSET_STORE is not None:
             return {clean_flag_name(name) for name in OFFSET_STORE.document()['flags']}
+        identity = detect_roblox_version()
         now = time.time()
-        if _IMPORT_OFFSETS_CACHE['names'] and now - _IMPORT_OFFSETS_CACHE['at'] < OFFSETS_CACHE_TTL:
+        if _IMPORT_OFFSETS_CACHE['names'] and _IMPORT_OFFSETS_CACHE.get('version') == identity['version'] and now - _IMPORT_OFFSETS_CACHE['at'] < OFFSETS_CACHE_TTL:
             return set(_IMPORT_OFFSETS_CACHE['names'])
-        response = requests.get(OFFSETS_URL, timeout=10)
-        response.raise_for_status()
-        names = set()
-        for match in OFFSET_LINE_RE.findall(response.content):
-            try:
-                rva = int(match[1], 16)
-                if RVA_MIN <= rva <= RVA_MAX:
-                    names.add(clean_flag_name(match[0].decode('ascii')))
-            except (UnicodeDecodeError, ValueError):
-                continue
+        document = download_version_offsets(OFFSETS_URL, identity['version'], parse_theo)
+        names = {clean_flag_name(name) for name in document['flags']}
         _IMPORT_OFFSETS_CACHE['at'] = now
         _IMPORT_OFFSETS_CACHE['names'] = names
+        _IMPORT_OFFSETS_CACHE['version'] = identity['version']
         return set(names)
 
     def get_screen_center():
@@ -6184,7 +6396,7 @@ if sys.platform == 'win32':
         pids = []
         try:
             for p in pymem.process.list_processes():
-                if p.th32ProcessID and 'robloxplayerbeta.exe' in p.szExeFile.decode('utf-8', 'ignore').lower():
+                if p.th32ProcessID and p.szExeFile.decode('utf-8', 'ignore').lower() == 'robloxplayerbeta.exe':
                     pids.append(p.th32ProcessID)
         except Exception:
             pass
@@ -7115,17 +7327,31 @@ class OffsetCatalog:
         self.known_names = None
         self.revision = 0
         self._store_revision = -1
+        self.version = ''
 
     def _load(self, force=False):
-        if self._names and not force and time.monotonic() - self._at < CACHE_SECONDS and (self.store is None or self._store_revision == self.store.revision):
-            return
-        if self.store:
-            document = self.store.document(force=force)
+        try:
+            identity = self.store.target_identity() if self.store and hasattr(self.store, 'target_identity') else detect_roblox_version() if self.store is None else None
+            version = identity['version'] if identity else self.version
+            if self._names and not force and self.version == version and time.monotonic() - self._at < CACHE_SECONDS and (self.store is None or self._store_revision == self.store.revision):
+                return
+            if self.store:
+                document = self.store.document(identity=identity, force=force) if identity else self.store.document(force=force)
+                self._store_revision = self.store.revision
+            else:
+                document = download_version_offsets(URL, identity['version'], parse_theo, self._get)
             offsets = document['flags']
-            self._store_revision = self.store.revision
-        else:
-            offsets = {entry['name']: int(entry['rva'], 16) for entry in parse_catalog(download(URL, self._get).decode('utf-8-sig'))}
+        except (OSError, ValueError, RuntimeError, requests.RequestException):
+            if self._names or self.known_names is not None:
+                self.revision += 1
+            self._names = []
+            self._offsets = {}
+            self.known_names = None
+            self.version = ''
+            self._at = 0
+            raise
         self._offsets = offsets
+        self.version = document.get('version', '')
         self._names = sorted(offsets, key=str.casefold)
         self.known_names = frozenset(flag_parts(name)[1] for name in self._names)
         self.revision += 1
@@ -7135,6 +7361,10 @@ class OffsetCatalog:
         with self._lock:
             self._load(force)
             return [{'name': name, 'rva': hex(self._offsets[name])} for name in self._names]
+
+    def refresh(self, force=False):
+        with self._lock:
+            self._load(force)
 
     def find(self, name):
         with self._lock:
@@ -7158,7 +7388,7 @@ class OffsetCatalog:
             else:
                 names = self._names[start:start + limit]
                 total = len(self._names)
-            return {'items': [{'name': name, 'rva': hex(self._offsets[name])} for name in names], 'total': total, 'count': len(self._names), 'page': page, 'more': start + limit < total}
+            return {'items': [{'name': name, 'rva': hex(self._offsets[name])} for name in names], 'total': total, 'count': len(self._names), 'page': page, 'more': start + limit < total, 'version': self.version}
 APP_NAME = 'Syntax'
 DISPLAY_VERSION = 'v' + (VERSION[:-2] if VERSION.endswith('.0') else VERSION)
 DISCORD_URL = 'https://discord.gg/98HWke3zMg'
@@ -7208,8 +7438,10 @@ def render_html(settings=None, initial_page='flags'):
     html = html.replace("window.syntaxInitialPage = 'flags';", 'window.syntaxInitialPage = ' + json.dumps(initial_page) + ';')
     settings = settings if isinstance(settings, dict) else {}
     theme = settings.get('theme') if settings.get('theme') in (*THEMES, 'custom') else 'purple'
-    preferences = {'theme': theme, 'wallpaper': DEFAULT_WALLPAPER, 'custom_color': '', 'menu_opacity': 1.0}
+    preferences = {'theme': theme, 'wallpaper': DEFAULT_WALLPAPER, 'wallpaper_tint': True, 'custom_color': '', 'menu_opacity': 1.0}
     preferences.update({key: value for key, value in settings.items() if key in ('theme', 'motion', 'snow', 'wallpaper', 'wallpaper_name', 'custom_color', 'menu_opacity')})
+    if type(settings.get('wallpaper_tint')) is bool:
+        preferences['wallpaper_tint'] = settings['wallpaper_tint']
     if settings.get('synenter') is True:
         preferences['synenter'] = True
     preset = builtin_wallpaper(preferences['wallpaper'])
@@ -7257,7 +7489,7 @@ WALLPAPER_MAX_PIXELS = 24000000
 WALLPAPER_SIZE = (2560, 1440)
 WALLPAPER_CACHE_LIMIT = 16 * 1024 * 1024
 WALLPAPER_CACHE_ENTRIES = 32
-PREFERENCE_KEYS = ('rpc', 'motion', 'snow', 'theme', 'tray', 'startup', 'offset_source', 'LockF', 'auto_update', 'external_enabled', 'stream_proof', 'wallpaper', 'wallpaper_name', 'custom_color', 'menu_opacity')
+PREFERENCE_KEYS = ('rpc', 'motion', 'snow', 'theme', 'tray', 'startup', 'offset_source', 'LockF', 'auto_update', 'external_enabled', 'stream_proof', 'wallpaper', 'wallpaper_name', 'custom_color', 'menu_opacity', 'wallpaper_tint')
 SYNENTER_HASH = 'ce69920810de83d0459c669909f1108b0d476c63fc9edb1a9d505573c521959d'
 WALLPAPER_NAME_RE = re.compile(r'[A-Za-z0-9 _-]{1,60}-[a-f0-9]{8}\.png\Z')
 BUILTIN_WALLPAPER_NAMES = (
@@ -7267,7 +7499,7 @@ BUILTIN_WALLPAPER_NAMES = (
     ('builtin-peaks', 'Purple Peaks'),
     ('builtin-bokeh', 'Soft Bokeh'),
 )
-DEFAULT_WALLPAPER, DEFAULT_WALLPAPER_NAME = BUILTIN_WALLPAPER_NAMES[0]
+DEFAULT_WALLPAPER, DEFAULT_WALLPAPER_NAME = 'builtin-grid', 'Light Grid'
 
 @lru_cache(maxsize=6)
 def builtin_wallpapers(selected=None):
@@ -7529,7 +7761,7 @@ class Settings:
         self.directory = Path(directory)
         self.path = self.directory / 'status.json'
         self.lock = threading.RLock()
-        self.data = {'version': VERSION, 'f': [], 'rpc': True, 'motion': True, 'snow': True, 'saved_presets': [], 'preset_overrides': {}, 'theme': 'purple', 'tray': True, 'startup': True, 'desktop_defaults': 1, 'offset_source': 'theo', 'LockF': True, 'auto_update': True, 'external_enabled': False, 'stream_proof': False, 'wallpaper': DEFAULT_WALLPAPER, 'wallpaper_name': DEFAULT_WALLPAPER_NAME, 'wallpaper_names': {}, 'custom_color': '', 'menu_opacity': 1.0}
+        self.data = {'version': VERSION, 'f': [], 'rpc': True, 'motion': True, 'snow': True, 'saved_presets': [], 'preset_overrides': {}, 'theme': 'purple', 'tray': True, 'startup': True, 'desktop_defaults': 1, 'offset_source': 'theo', 'LockF': True, 'auto_update': True, 'external_enabled': False, 'stream_proof': False, 'wallpaper': DEFAULT_WALLPAPER, 'wallpaper_name': DEFAULT_WALLPAPER_NAME, 'wallpaper_names': {}, 'wallpaper_tint': True, 'custom_color': '', 'menu_opacity': 1.0}
         self.load_error = ''
         self._needs_save = True
         if self.path.exists():
@@ -7549,6 +7781,8 @@ class Settings:
                 if raw.get('synenter') is True:
                     self.data['synenter'] = True
                 self.data['stream_proof'] = raw.get('stream_proof') is True
+                if type(raw.get('wallpaper_tint')) is bool:
+                    self.data['wallpaper_tint'] = raw['wallpaper_tint']
                 if raw.get('desktop_defaults') == 1:
                     for key in ('tray', 'startup'):
                         self.data[key] = bool(raw.get(key, True))
@@ -7613,6 +7847,8 @@ class Settings:
 
     def set_many(self, values):
         with self.lock:
+            if 'wallpaper_tint' in values and type(values['wallpaper_tint']) is not bool:
+                raise ValueError('Invalid wallpaper tint')
             if not self._needs_save and self.path.is_file() and all(self.data.get(key) == value for key, value in values.items()):
                 return
             updated = copy.deepcopy(self.data)
@@ -7706,6 +7942,7 @@ class Api:
         self._startup_checked = threading.Event()
         self._startup_thread = None
         self._catalog_thread = None
+        self._offset_thread = None
         self._rpc_thread = None
         self._startup_failure_until = 0.0
         self._startup_services_lock = threading.Lock()
@@ -7943,7 +8180,7 @@ class Api:
             except Exception as error:
                 self.log('[!] Desktop setup: ' + error_message(error))
             starters = (self.controller.start,
-                        lambda: self._start_catalog() if self.rows else None,
+                        self._start_catalog,
                         self._start_rpc,
                         self._start_auto_updates,
                         self.external.start_if_enabled,
@@ -8032,6 +8269,17 @@ class Api:
                 return
             self._catalog_thread = threading.Thread(target=self._prefetch_catalog, name='syntax-catalog', daemon=True)
             self._catalog_thread.start()
+            self._offset_thread = threading.Thread(target=self._resolve_offsets, name='syntax-offsets', daemon=True)
+            self._offset_thread.start()
+
+    def _resolve_offsets(self):
+        while not self._closing and not self.offset_store.cancel.is_set():
+            try:
+                self.catalog.refresh()
+            except (OSError, ValueError, RuntimeError, requests.RequestException):
+                pass
+            if self.offset_store.cancel.wait(2):
+                break
 
     def _start_rpc(self):
         with self.lock:
@@ -8056,7 +8304,7 @@ class Api:
         self.flag_defaults.cancel.set()
         self.external.shutdown()
         self.desktop.stop()
-        for worker in (self._startup_thread, self._catalog_thread, self._rpc_thread):
+        for worker in (self._startup_thread, self._catalog_thread, self._offset_thread, self._rpc_thread):
             if worker and worker is not threading.current_thread():
                 worker.join(timeout=1)
         if self._auto_update_thread and self._auto_update_thread is not threading.current_thread():
@@ -8065,6 +8313,7 @@ class Api:
             self._dump_thread.join(timeout=3)
         if not self.controller.close():
             self.log('[!] Memory shutdown timed out')
+        self.offset_store.close()
 
     def _rpc_loop(self):
         presence = None
@@ -8164,7 +8413,7 @@ class Api:
                 color = normalize_color(settings.get('custom_color'))
                 custom = {'color': color, 'accent': accent_color(color), 'logoTheme': nearest_theme(color)}
             startup = {**self._startup_state, 'remaining': max(0, math.ceil(self._startup_failure_until - time.monotonic()))}
-            return {'ok': True, 'version': DISPLAY_VERSION, 'revision': self.revision, 'rows': rows, 'status': state, 'catalog_revision': self.catalog.revision, 'preset_revision': self.preset_revision, 'logs': [entry for entry in self.logs if entry['id'] > int(after)], 'update': copy.deepcopy(self.update), 'startup': startup, 'settings': settings, 'capabilities': {'auto_update': self.auto_update_supported(), 'external': self.external.supported()}, 'external': external, 'dump': copy.deepcopy(self._dump_state), 'configs': copy.deepcopy(self.config_state), 'window_active': self.window_active, 'custom': custom}
+            return {'ok': True, 'version': DISPLAY_VERSION, 'revision': self.revision, 'rows': rows, 'status': state, 'catalog_revision': self.catalog.revision, 'preset_revision': self.preset_revision, 'logs': [entry for entry in self.logs if entry['id'] > int(after)], 'update': copy.deepcopy(self.update), 'startup': startup, 'settings': settings, 'capabilities': {'auto_update': self.auto_update_supported(), 'external': self.external.supported()}, 'external': external, 'dump': copy.deepcopy(self._dump_state), 'offsets': self.offset_store.snapshot(), 'configs': copy.deepcopy(self.config_state), 'window_active': self.window_active, 'custom': custom}
 
     def apply_flags(self):
         try:
@@ -8475,9 +8724,9 @@ class Api:
         try:
             entries = self.catalog.entries(force=True)
             self.controller.refresh()
-            return {'ok': True, 'count': len(entries)}
+            return {'ok': True, 'count': len(entries), 'version': self.catalog.version, 'temporary': True}
         except Exception as error:
-            return {'ok': False, 'error': error_message(error)}
+            return {'ok': False, 'error': str(error)[:240] or 'Offsets unavailable'}
 
     def select_offset_source(self, source):
         previous = self.offset_store.source
@@ -8515,7 +8764,7 @@ class Api:
                     if not pids:
                         raise ValueError('Start Roblox first')
                     process = AdvancedInjector(pids[0], self.log, read_only=True)
-                    hints = self.offset_store._cached.get('theo', {}).get('layout', {})
+                    hints = self.offset_store._cached.get(process.identity.get('version', ''), {}).get('layout', {})
                     dumper = EDumper(process, self._dump_cancel, progress)
                     document = dumper.dump(hints)
                     path = self.offset_store.save_dump(document)
@@ -8832,7 +9081,7 @@ class Api:
         except (OSError, ValueError, TypeError) as error:
             return {'ok': False, 'error': error_message(error)}
 
-    def save_preferences(self, rpc, motion, snow=True, theme=None, tray=None, startup=None, LockF=None, auto_update=None, external_enabled=None, stream_proof=None, wallpaper=None, custom_color=None, menu_opacity=None):
+    def save_preferences(self, rpc, motion, snow=True, theme=None, tray=None, startup=None, LockF=None, auto_update=None, external_enabled=None, stream_proof=None, wallpaper=None, custom_color=None, menu_opacity=None, wallpaper_tint=None):
         try:
             with self.lock:
                 previous = {key: self.settings.get(key) for key in PREFERENCE_KEYS}
@@ -8840,6 +9089,8 @@ class Api:
                     raise ValueError('Invalid capture preference')
                 if external_enabled is not None and type(external_enabled) is not bool:
                     raise ValueError('Invalid External preference')
+                if wallpaper_tint is not None and type(wallpaper_tint) is not bool:
+                    raise ValueError('Invalid wallpaper tint')
                 values = {'rpc': bool(rpc), 'motion': bool(motion), 'snow': bool(snow)}
                 if LockF is not None:
                     values['LockF'] = bool(LockF)
@@ -8856,7 +9107,7 @@ class Api:
                     values['menu_opacity'] = normalize_menu_opacity(menu_opacity)
                 if wallpaper is not None and wallpaper != previous['wallpaper']:
                     values.update(self._wallpaper_preferences(wallpaper))
-                for key, value in (('tray', tray), ('startup', startup), ('auto_update', auto_update), ('external_enabled', external_enabled), ('stream_proof', stream_proof)):
+                for key, value in (('tray', tray), ('startup', startup), ('auto_update', auto_update), ('external_enabled', external_enabled), ('stream_proof', stream_proof), ('wallpaper_tint', wallpaper_tint)):
                     if value is not None:
                         values[key] = bool(value)
                 for key in values:
@@ -8868,7 +9119,7 @@ class Api:
                         raise ValueError('Windows required')
                     if not self.external.settings.read()['acknowledged']:
                         raise ValueError('External confirmation required')
-                external_only = all(value is None for value in (theme, tray, startup, LockF, auto_update, stream_proof, wallpaper, custom_color, menu_opacity))
+                external_only = all(value is None for value in (theme, tray, startup, LockF, auto_update, stream_proof, wallpaper, custom_color, menu_opacity, wallpaper_tint))
                 rollback = []
                 try:
                     if changed.get('tray'):
@@ -9072,8 +9323,9 @@ class Api:
             self.flag_defaults.load(force)
             hints = self._catalog_hints()
             return {'ok': True, **result, 'revision': self.catalog.revision, 'values_error': self.flag_defaults.error, 'items': [self._catalog_item(entry, hints) for entry in result['items']]}
-        except Exception:
-            return {'ok': False, 'error': 'Offsets unavailable'}
+        except Exception as error:
+            return {'ok': False, 'error': str(error)[:240] or 'Offsets unavailable',
+                'offsets': self.offset_store.snapshot()}
 
     def add_catalog_flag(self, name):
         try:
@@ -10377,18 +10629,17 @@ def run_tests():
             self.assertNotIn('command', validated)
             self.assertNotIn('Command', validated['offsets']['Player'])
 
-        def test_store_uses_validated_offline_cache(self):
+        def test_store_uses_validated_session_cache(self):
             with tempfile.TemporaryDirectory() as directory:
                 get = Mock(side_effect=requests.ConnectionError('offline'))
                 store = ExternalProfileStore(directory, get=get)
                 path = store.save(EXTERNAL_FIXTURE_PROFILE)
                 self.assertTrue(path.is_file())
-                restored = ExternalProfileStore(directory, get=get)
-                profile = restored.document(EXTERNAL_FIXTURE_PROFILE['version'])
+                profile = store.document(EXTERNAL_FIXTURE_PROFILE['version'])
                 self.assertEqual(profile, validate_external_profile(EXTERNAL_FIXTURE_PROFILE))
                 self.assertEqual(get.call_count, 1)
                 profile['offsets']['Player']['Team'] = 0
-                self.assertNotEqual(profile, restored.document(EXTERNAL_FIXTURE_PROFILE['version']))
+                self.assertNotEqual(profile, store.document(EXTERNAL_FIXTURE_PROFILE['version']))
                 self.assertEqual(get.call_count, 1)
 
         def test_stale_download_cannot_attach(self):
@@ -12704,13 +12955,14 @@ def run_tests():
             self.assertFalse(matches_identity(document, {'version': ''}))
             self.assertTrue(matches_identity(document, {'version': document['version']}))
 
-        def test_source_defaults_theo_and_offline_cache(self):
+        def test_source_defaults_theo_and_session_cache(self):
             with tempfile.TemporaryDirectory() as directory:
                 store = OffsetStore(directory, get=lambda *args, **kwargs: Response(THEO))
                 self.assertEqual(store.source, 'theo')
-                self.assertEqual(len(store.document()['flags']), 2)
+                identity = {'version': 'version-1234567890abcdef'}
+                self.assertEqual(len(store.document(identity)['flags']), 2)
                 with patch('requests.get', side_effect=syntax.requests.ConnectionError('offline')):
-                    cached = OffsetStore(directory).document()
+                    cached = store.document(identity)
                 self.assertEqual(len(cached['flags']), 2)
 
         def test_running_version_uses_its_own_flag_header(self):
@@ -12738,61 +12990,57 @@ def run_tests():
                 self.assertEqual({path.stem for path in store.directory.glob('*.json')},
                     {'version-1234567890abcdef', 'version-0123456789abcdef'})
 
-        def test_latest_catalog_does_not_override_process_version(self):
-            latest = THEO.replace('version-1234567890abcdef', 'version-0123456789abcdef').replace('0x2000', '0x3000')
+        def test_detected_catalog_uses_process_version(self):
             with tempfile.TemporaryDirectory() as directory:
-                get = Mock(side_effect=(Response(latest), Response(THEO)))
-                store = OffsetStore(directory, get=get)
-                self.assertEqual(store.document()['flags']['First'], 0x3000)
+                get = Mock(return_value=Response(THEO))
+                store = OffsetStore(directory, get=get, detect=lambda: {'version': 'version-1234567890abcdef'})
+                self.assertEqual(store.document()['flags']['First'], 0x2000)
                 self.assertEqual(store.document({'version': 'version-1234567890abcdef'})['flags']['First'], 0x2000)
-                self.assertEqual(store.document()['flags']['First'], 0x3000)
-                self.assertEqual(get.call_count, 2)
+                self.assertEqual(get.call_count, 1)
+                self.assertNotEqual(get.call_args.args[0], THEO_URL)
 
-        def test_versioned_flags_have_an_offline_cache(self):
+        def test_versioned_flags_have_a_session_cache(self):
+            with tempfile.TemporaryDirectory() as directory:
+                get = Mock(side_effect=(Response(THEO), requests.ConnectionError('offline')))
+                store = OffsetStore(directory, get=get)
+                first = store.document({'version': 'version-1234567890abcdef'})
+                store._cached.clear()
+                self.assertEqual(store.document({'version': first['version']}), first)
+
+        def test_legacy_flags_cache_is_not_used(self):
+            with tempfile.TemporaryDirectory() as directory:
+                first = parse_theo(THEO)
+                atomic_json(Path(directory) / 'offsets' / 'theo.json', first)
+                store = OffsetStore(directory, get=Mock(side_effect=requests.ConnectionError('offline')))
+                with self.assertRaises(requests.ConnectionError):
+                    store.document({'version': first['version']})
+
+        def test_cache_is_not_shared_after_restart(self):
             with tempfile.TemporaryDirectory() as directory:
                 store = OffsetStore(directory, get=Mock(return_value=Response(THEO)))
                 first = store.document({'version': 'version-1234567890abcdef'})
-                restored = OffsetStore(directory, get=Mock(side_effect=requests.ConnectionError('offline')))
-                self.assertEqual(restored.document({'version': first['version']}), first)
+                restarted = OffsetStore(directory, get=Mock(side_effect=requests.ConnectionError('offline')))
+                self.assertNotEqual(store.directory, restarted.directory)
+                with self.assertRaises(requests.ConnectionError):
+                    restarted.document({'version': first['version']})
 
-        def test_legacy_flags_cache_is_used_only_for_its_version(self):
+        def test_shutdown_cleans_session_cache(self):
             with tempfile.TemporaryDirectory() as directory:
                 store = OffsetStore(directory, get=Mock(return_value=Response(THEO)))
-                first = store.document()
-                restored = OffsetStore(directory, get=Mock(side_effect=requests.ConnectionError('offline')))
-                self.assertEqual(restored.document({'version': first['version']}), first)
-                with self.assertRaises(requests.ConnectionError):
-                    restored.document({'version': 'version-0123456789abcdef'})
-
-        def test_legacy_flags_cache_survives_catalog_updates_and_restart(self):
-            changed = THEO.replace('version-1234567890abcdef', 'version-0123456789abcdef').replace('0x2000', '0x3000')
-            with tempfile.TemporaryDirectory() as directory:
-                first = OffsetStore(directory, get=Mock(return_value=Response(THEO))).document()
-                restored = OffsetStore(directory, get=Mock(side_effect=requests.ConnectionError('offline')))
-                self.assertEqual(restored.document({'version': first['version']}), first)
-                self.assertTrue((restored.directory / (first['version'] + '.json')).is_file())
-                catalog = OffsetStore(directory, get=Mock(return_value=Response(changed)))
-                self.assertEqual(catalog.document(force=True)['version'], 'version-0123456789abcdef')
-                restarted = OffsetStore(directory, get=Mock(side_effect=requests.ConnectionError('offline')))
-                self.assertEqual(restarted.document({'version': first['version']}), first)
-
-        def test_failed_cache_migration_keeps_validated_offline_flags_available(self):
-            for failure in (PermissionError('read only'), OSError('disk full')):
-                with self.subTest(error=type(failure).__name__), tempfile.TemporaryDirectory() as directory:
-                    store = OffsetStore(directory, get=Mock(side_effect=requests.ConnectionError('offline')))
-                    first = parse_theo(THEO)
-                    atomic_json(store.directory / 'theo.json', first)
-                    with patch.object(syntax, 'atomic_json', side_effect=failure), self.assertLogs('syntax', level='WARNING') as logs:
-                        self.assertEqual(store.document({'version': first['version']}), first)
-                    self.assertIn('Offset cache failed', logs.output[0])
-                    self.assertEqual(config_json((store.directory / 'theo.json').read_text()), first)
-                    self.assertFalse((store.directory / (first['version'] + '.json')).exists())
+                store.document({'version': 'version-1234567890abcdef'})
+                root = store.directory.parent
+                self.assertTrue(root.is_dir())
+                self.assertFalse((Path(directory) / 'offsets').exists())
+                store.close()
+                self.assertFalse(root.exists())
+                with self.assertRaisesRegex(RuntimeError, 'Download cancelled'):
+                    store.document({'version': 'version-1234567890abcdef'})
 
         def test_cancelled_flags_do_not_return_warm_catalog_or_version_caches(self):
             with tempfile.TemporaryDirectory() as directory:
                 get = Mock(return_value=Response(THEO))
-                store = OffsetStore(directory, get=get)
                 identity = {'version': 'version-1234567890abcdef'}
+                store = OffsetStore(directory, get=get, detect=lambda: identity)
                 store.document()
                 store.document(identity)
                 get.reset_mock()
@@ -13115,7 +13363,7 @@ def run_tests():
             changed = THEO.replace('0x2000', '0x3000')
             with tempfile.TemporaryDirectory() as directory:
                 get = Mock(side_effect=(Response(THEO), Response(changed), Response(changed)))
-                store = OffsetStore(directory, get=get)
+                store = OffsetStore(directory, get=get, detect=lambda: {'version': 'version-1234567890abcdef'})
                 app = types.SimpleNamespace(catalog=OffsetCatalog(store=store), controller=self.worker)
 
                 def fetch(injector, force=False):
@@ -13131,7 +13379,7 @@ def run_tests():
                 self.assertEqual(injector.values[0x2000], '20')
                 self.assertEqual(injector.values[0x3000], '50')
                 version_url = THEO_URL.rsplit('/', 1)[0] + '/version-1234567890abcdef/fflags.hpp'
-                self.assertEqual([call.args[0] for call in get.call_args_list], [version_url, THEO_URL, version_url])
+                self.assertEqual([call.args[0] for call in get.call_args_list], [version_url, version_url, version_url])
 
         def test_refresh_restores_previous_values_before_network_failure(self):
             injector = self.apply('{"DFIntFirst":"50"}')
@@ -13193,7 +13441,7 @@ def run_tests():
 
         def _mock_startup(self, result=None):
             mocks = {}
-            for name in ('_initialize_desktop', '_prefetch_catalog', '_rpc_loop', '_start_auto_updates', 'refresh_configs'):
+            for name in ('_initialize_desktop', '_prefetch_catalog', '_resolve_offsets', '_rpc_loop', '_start_auto_updates', 'refresh_configs'):
                 item = patch.object(self.app, name)
                 mocks[name] = item.start()
                 self.addCleanup(item.stop)

@@ -25,6 +25,7 @@
       --radius-sm: 7px;
       --radius: 10px;
       --radius-lg: 14px;
+      --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
     }
     * { box-sizing: border-box; }
     html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; border-radius: 8px; }
@@ -52,15 +53,19 @@
     .muted { color: var(--muted); }
     .mono { font-family: var(--mono); }
     .hidden, [hidden] { display: none !important; }
-    #snow { position: fixed; inset: 0; z-index: 1; pointer-events: none; opacity: .7; }
-    #desktop { position: relative; z-index: 2; height: 100%; }
+    #snow { position: fixed; top: 0; left: 0; z-index: 1; pointer-events: none; contain: strict; transform: translateZ(0); }
+    #desktop { position: relative; z-index: 2; height: 100%; display: flex; flex-direction: column; }
     body.starting { background: #15111b; color: #f5f5f5; border-radius: 12px; }
     body.starting .titlebar, body.starting .update-panel { display: none; }
-    .titlebar { height: 40px; padding: 0 10px 0 14px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--line); background: var(--bg); user-select: none; }
-    .titlebrand { display: flex; align-items: center; gap: 9px; font-size: 11px; font-weight: 550; }
-    .titlelogo { width: 21px; height: 21px; object-fit: contain; }
+    .titlebar { min-height: 64px; flex-shrink: 0; padding: 10px 16px; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 20px; border-bottom: 1px solid var(--line); background: var(--bg); user-select: none; }
+    .titlebrand { height: 36px; justify-self: start; display: flex; align-items: center; gap: 9px; white-space: nowrap; font-size: 15px; font-weight: 600; letter-spacing: -.2px; }
+    .titlelogo { width: 26px; height: 26px; object-fit: contain; }
     .version { color: var(--dim); font-size: 10px; margin-left: 3px; }
-    .window-actions { display: flex; gap: 4px; }
+    .header-actions, .header-links { display: flex; align-items: center; gap: 8px; }
+    .header-actions { justify-self: end; }
+    .window-actions { display: flex; align-items: center; gap: 4px; }
+    .discord-avatar { width: 36px; height: 36px; padding: 0; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted); transition: color 150ms ease; }
+    .discord-avatar svg { width: 17px; height: 17px; }
     .update-chip { display: inline-flex; align-items: center; gap: 7px; max-width: 230px; padding: 5px 10px; margin-right: 8px; border: 1px solid var(--line); border-radius: 20px; background: var(--raised); color: var(--accent-light); font-size: 10px; }
     .update-chip:hover { border-color: var(--accent); }
     .update-chip svg { width: 13px; height: 13px; }
@@ -69,25 +74,43 @@
     .iconbutton:hover { color: var(--text); background: var(--raised); }
     .iconbutton.danger:hover { color: var(--red); background: #f5a3bc12; }
     .iconbutton svg { width: 14px; height: 14px; }
-    .shell { display: flex; height: calc(100% - 40px); }
-    .sidebar { width: 178px; flex-shrink: 0; padding: 18px 10px 12px; display: flex; flex-direction: column; background: var(--bg); border-right: 1px solid var(--line); }
-    .brand { display: flex; align-items: center; gap: 9px; padding: 0 9px 21px; }
-    .brand img { width: 27px; height: 27px; object-fit: contain; }
-    .brand strong { font-size: 17px; font-weight: 600; letter-spacing: -.3px; }
-    .nav { display: flex; flex-direction: column; gap: 2px; }
-    .navbtn { height: 36px; display: flex; align-items: center; gap: 10px; padding: 0 10px; border: 1px solid transparent; border-radius: 3px; color: var(--muted); background: transparent; text-align: left; font-size: 11px; }
-    .navbtn:hover { background: #ffffff05; color: var(--text); }
-    .navbtn.active { color: var(--text); background: var(--raised); box-shadow: inset 2px 0 var(--accent); }
+    .shell { min-height: 0; flex: 1; display: flex; flex-direction: column; }
+    .top-navigation { --nav-items: 9; --nav-button-size: 36px; --nav-label-space: 128px; --nav-width: calc(var(--nav-items) * (var(--nav-button-size) + 4px) + 4px); min-width: 0; width: calc(var(--nav-width) + 2 * var(--nav-label-space)); height: calc(var(--nav-button-size) + 8px); justify-self: center; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: thin; contain: layout; }
+    .top-navigation:has([data-page="external"][hidden]) { --nav-items: 8; }
+    .nav { width: max-content; display: flex; align-items: center; gap: 4px; margin-left: var(--nav-label-space); padding: 4px; }
+    .navbtn { height: 36px; display: inline-flex; align-items: center; flex-shrink: 0; padding: 0 9px; border: 1px solid transparent; border-radius: 3px; color: var(--muted); background: transparent; text-align: left; font-size: 11px; white-space: nowrap; transition: background-color 150ms ease, color 150ms ease; }
+    .navbtn:focus-visible { outline-offset: 2px; }
+    .navbtn.active { color: var(--text); background: var(--raised); box-shadow: inset 0 -2px var(--accent); }
+    .navbtn > [data-icon] { width: 16px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
     .navbtn svg { width: 16px; height: 16px; }
-    .navcount { margin-left: auto; color: var(--muted); font: 10px var(--mono); }
-    .sidebottom { margin-top: auto; }
-    .side-divider { height: 1px; background: var(--line); margin: 22px 10px 17px; }
-    .connection { display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--line); margin: 18px 10px 0; padding-top: 17px; color: var(--muted); font-size: 10px; }
+    .nav-label { display: grid; grid-template-columns: 0fr; opacity: 0; transition: grid-template-columns 200ms var(--ease-out), opacity 150ms ease; }
+    .nav-label > span { min-width: 0; overflow: hidden; }
+    .nav-label-copy { display: flex; align-items: center; gap: 8px; padding-left: 9px; }
+    .navbtn:focus-visible .nav-label { grid-template-columns: 1fr; opacity: 1; transition-duration: 0s; }
+    .navcount { color: var(--muted); font: 10px var(--mono); }
+    .header-links .header-credit { width: 36px; justify-content: center; padding: 0; background: transparent; box-shadow: none; }
+    .header-links .header-credit.active { color: var(--accent-light); }
+    .connection { min-height: 28px; display: flex; align-items: center; flex-shrink: 0; gap: 8px; padding: 0 20px; border-top: 1px solid var(--line); background: var(--bg); color: var(--muted); font-size: 10px; }
+    #side-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    @media (hover: hover) and (pointer: fine) {
+      .navbtn:hover { background: var(--raised); color: var(--text); }
+      .navbtn:hover .nav-label { grid-template-columns: 1fr; opacity: 1; }
+      .discord-avatar:hover, .header-links .header-credit:hover { color: var(--accent-light); background: transparent; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .nav-label { transition: opacity 150ms ease; }
+    }
+    @media (hover: none), (pointer: coarse) {
+      .navbtn { height: 44px; padding-left: 13px; padding-right: 13px; }
+      .top-navigation { --nav-button-size: 44px; }
+      .header-links .header-credit { width: 44px; }
+      .discord-avatar { width: 44px; height: 44px; }
+    }
     .dot { display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: var(--dim); flex-shrink: 0; }
     .dot.good { background: var(--good); }
     .dot.warn { background: var(--amber); }
     .dot.bad { background: var(--red); }
-    .workspace { min-width: 0; flex: 1; display: flex; flex-direction: column; }
+    .workspace { min-width: 0; min-height: 0; flex: 1; display: flex; flex-direction: column; }
     .content { min-height: 0; flex: 1; overflow: auto; padding: 21px 22px; scrollbar-gutter: stable; }
     .page { max-width: 1440px; margin: 0 auto; animation: enter .12s ease; }
     .pagehead { display: flex; align-items: center; justify-content: space-between; gap: 15px; min-height: 33px; margin-bottom: 17px; }
@@ -361,10 +384,11 @@
     body[data-theme="forest"] { --bg:#151c18; --panel:#1b2720; --raised:#29372e; --field:#17201a; --accent:#a0bea6; --accent-light:#d0e1d3; --muted:#a0b0a5; --dim:#7c9384; --line:#34463a; --text:#e1eae3; }
     body[data-theme="rose"] { --bg:#1d161b; --panel:#291e25; --raised:#392b34; --field:#21181e; --accent:#c5a0b2; --accent-light:#e5cbd7; --muted:#b6a1ab; --dim:#9a808c; --line:#483540; --text:#efe2e8; }
     body[data-theme="amber"] { --bg:#1d1a14; --panel:#27231b; --raised:#383026; --field:#211d16; --accent:#c6b08b; --accent-light:#e7d8bc; --muted:#b3a897; --dim:#968871; --line:#463d30; --text:#ede7dc; }
-    body[data-wallpaper="true"] .titlebar, body[data-wallpaper="true"] .sidebar { background: color-mix(in srgb, var(--bg) 88%, transparent); }
+    body[data-wallpaper="true"] .titlebar, body[data-wallpaper="true"] .connection { background: color-mix(in srgb, var(--bg) 88%, transparent); }
     body[data-wallpaper="true"] .card, body[data-wallpaper="true"] .tablepanel, body[data-wallpaper="true"] .catalog, body[data-wallpaper="true"] .quickbar { background: color-mix(in srgb, var(--panel) 86%, transparent); }
     #wallpaper { position: fixed; inset: 0; z-index: 0; background-size: cover; background-position: center; pointer-events: none; }
     #wallpaper::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, color-mix(in srgb, var(--bg) 14%, transparent), color-mix(in srgb, var(--bg) 30%, transparent)); }
+    #wallpaper[data-builtin="true"], .wallpaper-item[data-builtin="true"] img { filter: var(--wallpaper-filter, none); }
     .customize-card { grid-column: 1 / -1; }
     .customize-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 26px; }
     .customize-grid .settingrow { margin-bottom: 14px; }
@@ -389,10 +413,7 @@
       .settingsgrid { grid-template-columns: minmax(0, 1fr); }
     }
     @media (max-width: 1120px) {
-      .sidebar { width: 166px; padding-left: 9px; padding-right: 9px; }
-      .brand { gap: 8px; padding-left: 6px; }
-      .brand strong { font-size: 17px; }
-      .brand img { width: 25px; height: 25px; }
+      .titlebar { column-gap: 12px; }
       .content { padding: 22px 18px; }
       .manager-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
       .tabletoolbar .search { width: 145px; }
@@ -401,20 +422,58 @@
       .presetcard { grid-template-columns: minmax(0, 1fr) 175px 95px; gap: 13px; padding: 13px; }
       .quickbar { padding: 10px; }
     }
+    @media (max-width: 1480px), (pointer: coarse) {
+      .titlebar .update-chip { width: 29px; height: 29px; padding: 0; margin-right: 0; justify-content: center; }
+      #update-chip-label { display: none; }
+    }
+    @media (max-width: 1120px), (max-width: 1240px) and (pointer: coarse) {
+      .titlebar { grid-template-columns: minmax(0, 1fr) auto; row-gap: 4px; padding: 8px 12px; }
+      .top-navigation { grid-column: 1 / -1; grid-row: 2; width: auto; justify-self: stretch; margin: 0 -4px; }
+      .nav { margin-left: max(0px, calc((100% - var(--nav-width)) / 2)); }
+      .header-actions { grid-column: 2; grid-row: 1; }
+    }
+    @media (max-width: 640px) {
+      .titlebar { column-gap: 8px; padding: 8px; }
+      .titlebrand { gap: 6px; font-size: 13px; }
+      .titlelogo { width: 22px; height: 22px; }
+      .titlebrand .version { margin-left: 0; font-size: 9px; }
+      .header-actions, .header-links { gap: 4px; }
+      .window-actions { gap: 2px; }
+      .connection { padding: 0 16px; }
+    }
   </style>
 </head>
 <body class="starting">
   <div id="wallpaper" aria-hidden="true"></div>
   <canvas id="snow" aria-hidden="true"></canvas>
   <div id="desktop" aria-busy="true">
-    <div class="titlebar pywebview-drag-region">
-      <div class="titlebrand"><img class="titlelogo" src="syntax.ico" alt="">Syntax<span class="version">v2.1</span></div>
-      <div class="window-actions">
-        <button class="update-chip" id="update-chip" data-action="update-show" hidden aria-controls="update-panel" aria-expanded="false"><span data-icon="download"></span><span id="update-chip-label">Update available</span></button>
-        <button class="iconbutton" data-action="minimize" aria-label="Minimize"><span data-icon="minus"></span></button>
-        <button class="iconbutton danger" data-action="close" aria-label="Close"><span data-icon="close"></span></button>
+    <header class="titlebar">
+      <div class="titlebrand pywebview-drag-region"><img class="titlelogo" src="syntax.ico" alt="">Syntax<span class="version">v2.1</span></div>
+      <div class="top-navigation">
+        <nav class="nav" aria-label="Main navigation">
+          <button class="navbtn active" data-page="flags" aria-label="FFlags" aria-current="page"><span data-icon="sliders"></span><span class="nav-label"><span><span class="nav-label-copy">FFlags<span class="navcount" id="nav-count">0</span></span></span></span></button>
+          <button class="navbtn" data-page="browse" aria-label="Browse FFlags"><span data-icon="search"></span><span class="nav-label"><span><span class="nav-label-copy">Browse FFlags</span></span></span></button>
+          <button class="navbtn" data-page="external" aria-label="External" hidden><span data-icon="monitor"></span><span class="nav-label"><span><span class="nav-label-copy">External</span></span></span></button>
+          <button class="navbtn" data-page="presets" aria-label="Saved Presets"><span data-icon="bookmark"></span><span class="nav-label"><span><span class="nav-label-copy">Saved Presets</span></span></span></button>
+          <button class="navbtn" data-page="scc" aria-label="Presets"><span data-icon="grid"></span><span class="nav-label"><span><span class="nav-label-copy">Presets</span></span></span></button>
+          <button class="navbtn" data-page="community" aria-label="Community FFlags"><span data-icon="community"></span><span class="nav-label"><span><span class="nav-label-copy">Community FFlags</span></span></span></button>
+          <button class="navbtn" data-page="global-settings" aria-label="GlobalSettings"><span data-icon="settings"></span><span class="nav-label"><span><span class="nav-label-copy">GlobalSettings</span></span></span></button>
+          <button class="navbtn" data-page="logs" aria-label="Console"><span data-icon="console"></span><span class="nav-label"><span><span class="nav-label-copy">Console</span></span></span></button>
+          <button class="navbtn" data-page="settings" aria-label="Settings"><span data-icon="settings"></span><span class="nav-label"><span><span class="nav-label-copy">Settings</span></span></span></button>
+        </nav>
       </div>
-    </div>
+      <div class="header-actions">
+        <div class="header-links">
+          <button class="discord-avatar" data-action="discord" aria-label="Join the Syntax Discord"><span data-icon="discord"></span></button>
+          <button class="navbtn header-credit" data-page="credits" aria-label="Credits"><span data-icon="heart"></span></button>
+        </div>
+        <div class="window-actions">
+          <button class="update-chip" id="update-chip" data-action="update-show" hidden aria-label="Show update status" aria-controls="update-panel" aria-expanded="false"><span data-icon="download"></span><span id="update-chip-label">Update available</span></button>
+          <button class="iconbutton" data-action="minimize" aria-label="Minimize"><span data-icon="minus"></span></button>
+          <button class="iconbutton danger" data-action="close" aria-label="Close"><span data-icon="close"></span></button>
+        </div>
+      </div>
+    </header>
     <section class="startup-screen" id="startup-screen" aria-label="Starting Syntax">
       <div class="startup-panel">
         <div class="startup-brand pywebview-drag-region"><img class="startup-logo" src="syntax.ico" alt=""><div><h1>Syntax</h1><span class="version">v2.1</span></div></div>
@@ -431,28 +490,8 @@
       </div>
     </section>
     <div class="shell" id="workspace-shell" hidden inert aria-hidden="true">
-      <aside class="sidebar">
-        <nav class="nav" aria-label="Main navigation">
-          <button class="navbtn active" data-page="flags"><span data-icon="sliders"></span>FFlags<span class="navcount" id="nav-count">0</span></button>
-          <button class="navbtn" data-page="browse"><span data-icon="search"></span>Browse FFlags</button>
-          <button class="navbtn" data-page="external" hidden><span data-icon="monitor"></span>External</button>
-          <button class="navbtn" data-page="presets"><span data-icon="bookmark"></span>Saved Presets</button>
-          <button class="navbtn" data-page="scc"><span data-icon="grid"></span>Presets</button>
-          <button class="navbtn" data-page="community"><span data-icon="community"></span>Community FFlags</button>
-          <button class="navbtn" data-page="global-settings"><span data-icon="settings"></span>GlobalSettings</button>
-          <button class="navbtn" data-page="logs"><span data-icon="console"></span>Console</button>
-        </nav>
-        <div class="sidebottom">
-          <div class="side-divider"></div>
-          <nav class="nav" aria-label="Application navigation">
-            <button class="navbtn" data-page="settings"><span data-icon="settings"></span>Settings</button>
-            <button class="navbtn" data-page="credits"><span data-icon="heart"></span>Credits</button>
-            <button class="navbtn" data-action="discord"><span data-icon="discord"></span>Discord</button>
-          </nav>
-          <div class="connection"><span class="dot" id="side-dot"></span><span id="side-status">Waiting for Roblox</span></div>
-        </div>
-      </aside>
       <div class="workspace"><main class="content" id="content"></main></div>
+      <footer class="connection" role="status" aria-live="polite"><span class="dot" id="side-dot"></span><span id="side-status">Waiting for Roblox</span></footer>
     </div>
   </div>
   <section class="update-panel" id="update-panel" hidden role="region" aria-labelledby="update-panel-title">
@@ -479,20 +518,27 @@
     constructor(canvas) {
       this.canvas = canvas;
       this.ctx = canvas.getContext('2d', { alpha: true });
+      this.footer = document.querySelector('.connection');
       this.enabled = false;
       this.wind = 0;
       this.targetWind = 0;
       this.particles = [];
+      this.layers = Array.from({ length: 16 }, () => []);
+      this.layerCounts = new Uint16Array(16);
+      this.colors = this.layers.map((_, index) => `rgba(242,230,255,${(.22 + (index + .5) * .59 / 16) * .7})`);
       this.banks = new Float32Array(1);
       this.ground = new Float32Array([12]);
       this.width = this.height = 1;
       this.frame = 0;
       this.lastTime = 0;
-      this.drawTime = 0;
       this.gradient = null;
       this.lastPointer = null;
       this.tick = this.tick.bind(this);
       window.addEventListener('resize', () => this.resize(), { passive: true });
+      if (this.footer && window.ResizeObserver) {
+        this.footerObserver = new ResizeObserver(() => this.resize());
+        this.footerObserver.observe(this.footer);
+      }
       window.addEventListener('pointermove', event => {
         const position = event.clientX / this.width * 2 - 1;
         const movement = this.lastPointer === null ? 0 : event.clientX - this.lastPointer;
@@ -518,16 +564,21 @@
       particle.speed = 26 + Math.random() * 57;
       particle.phase = Math.random() * Math.PI * 2;
       particle.sway = 2 + Math.random() * 10;
-      particle.color = `rgba(242,230,255,${.22 + Math.random() * .59})`;
+      particle.layer = Math.floor(Math.random() * this.layers.length);
+      particle.rotation = 0;
       return particle;
     }
 
     resize() {
       if (!this.enabled) return;
+      const width = Math.max(1, window.innerWidth);
+      const height = Math.max(1, window.innerHeight - (this.footer?.getBoundingClientRect().height || 0));
+      const ratio = Math.min(window.devicePixelRatio || 1, 1.25);
+      if (this.width === width && this.height === height && this.ratio === ratio && this.canvas.width > 1) return;
       const oldWidth = this.width, oldHeight = this.height, oldBanks = this.banks;
-      this.width = window.innerWidth;
-      this.height = window.innerHeight;
-      this.ratio = Math.min(window.devicePixelRatio || 1, 1.25);
+      this.width = width;
+      this.height = height;
+      this.ratio = ratio;
       this.canvas.width = Math.round(this.width * this.ratio);
       this.canvas.height = Math.round(this.height * this.ratio);
       this.canvas.style.width = this.width + 'px';
@@ -535,9 +586,9 @@
       this.ctx?.setTransform(this.ratio, 0, 0, this.ratio, 0, 0);
       if (this.ctx) {
         this.gradient = this.ctx.createLinearGradient(0, this.height - 44, 0, this.height);
-        this.gradient.addColorStop(0, 'rgba(247,236,255,.93)');
-        this.gradient.addColorStop(.5, 'rgba(224,199,248,.85)');
-        this.gradient.addColorStop(1, 'rgba(154,107,194,.5)');
+        this.gradient.addColorStop(0, 'rgba(247,236,255,.651)');
+        this.gradient.addColorStop(.5, 'rgba(224,199,248,.595)');
+        this.gradient.addColorStop(1, 'rgba(154,107,194,.35)');
       }
       this.banks = new Float32Array(Math.ceil(this.width / 6) + 2);
       this.ground = new Float32Array(this.banks.length);
@@ -565,14 +616,14 @@
       } else {
         this.canvas.width = this.canvas.height = 1;
         this.particles.length = 0;
+        for (const layer of this.layers) layer.length = 0;
         this.gradient = null;
       }
     }
 
     start() {
-      if (this.frame || !this.ctx) return;
+      if (this.frame || !this.enabled || document.hidden || !this.ctx) return;
       this.lastTime = 0;
-      this.drawTime = 0;
       this.frame = requestAnimationFrame(this.tick);
     }
 
@@ -591,13 +642,15 @@
     }
 
     tick(time) {
-      if (!this.enabled || document.hidden) { this.frame = 0; return; }
+      this.frame = 0;
+      if (!this.enabled || document.hidden) return;
       this.frame = requestAnimationFrame(this.tick);
-      if (this.drawTime && time - this.drawTime < 32) return;
-      const dt = this.lastTime ? Math.min((time - this.lastTime) / 1000, .06) : .025;
-      this.lastTime = this.drawTime = time;
+      const dt = this.lastTime ? Math.min((time - this.lastTime) / 1000, .06) : 1 / 60;
+      this.lastTime = time;
       this.wind += (this.targetWind - this.wind) * Math.min(1, dt * 4.5);
       const ctx = this.ctx;
+      const stretch = 1.35 + Math.abs(this.wind) * .45;
+      this.layerCounts.fill(0);
       ctx.clearRect(0, 0, this.width, this.height);
       for (const particle of this.particles) {
         particle.phase += dt * .8;
@@ -611,22 +664,33 @@
           this.settle(particle.x, particle.radius);
           this.particle(false, particle);
         }
-        ctx.fillStyle = particle.color;
+        particle.rotation = -Math.atan2(vx, particle.speed);
+        this.layers[particle.layer][this.layerCounts[particle.layer]++] = particle;
+      }
+      for (let layer = 0; layer < this.layers.length; layer++) {
+        const count = this.layerCounts[layer];
+        if (!count) continue;
+        const particles = this.layers[layer];
+        ctx.fillStyle = this.colors[layer];
         ctx.beginPath();
-        ctx.ellipse(particle.x, particle.y, particle.radius * .7,
-                    particle.radius * (1.35 + Math.abs(this.wind) * .45),
-                    -Math.atan2(vx, particle.speed), 0, Math.PI * 2);
+        for (let index = 0; index < count; index++) {
+          const particle = particles[index];
+          ctx.moveTo(particle.x, particle.y);
+          ctx.ellipse(particle.x, particle.y, particle.radius * .7,
+                      particle.radius * stretch, particle.rotation, 0, Math.PI * 2);
+        }
         ctx.fill();
       }
-      ctx.fillStyle = this.gradient || '#f7ecff';
+      ctx.fillStyle = this.gradient || 'rgba(247,236,255,.7)';
       ctx.beginPath();
       ctx.moveTo(0, this.height);
       ctx.lineTo(0, this.height - this.surface(0));
+      const melt = Math.pow(.999992, dt * 30);
       for (let i = 1; i < this.banks.length - 1; i++) {
         const x = i * 6, y = this.height - this.surface(i);
         const nextY = this.height - this.surface(i + 1);
         ctx.quadraticCurveTo(x, y, x + 3, (y + nextY) / 2);
-        this.banks[i] *= .999992;
+        this.banks[i] *= melt;
       }
       ctx.lineTo(this.width, this.height);
       ctx.closePath();
@@ -665,14 +729,16 @@ const BUILTIN_WALLPAPERS = [
 
 const BROWSER_PREFS_KEY = 'syntax.preferences.v1';
 const BROWSER_WALL_KEY = 'syntax.wallpapers.v1';
+const BROWSER_EXTERNAL_KEY = 'syntax.external.v1';
 const BROWSER_STORAGE_ERROR = 'Browser storage is full or unavailable';
 const SYNENTER_HASH = 'ce69920810de83d0459c669909f1108b0d476c63fc9edb1a9d505573c521959d';
-const browserDefaults = { rpc: true, motion: true, snow: true, theme: 'purple', tray: true, startup: true, desktop_defaults: 1, offset_source: 'theo', LockF: true, auto_update: true, external_enabled: false, stream_proof: false, wallpaper: 'builtin-nebula', wallpaper_name: 'Purple Nebula', custom_color: '', menu_opacity: 1 };
+const browserDefaults = { rpc: true, motion: true, snow: true, theme: 'purple', tray: true, startup: true, desktop_defaults: 1, offset_source: 'theo', LockF: true, auto_update: true, external_enabled: false, stream_proof: false, wallpaper: 'builtin-grid', wallpaper_name: 'Light Grid', wallpaper_tint: true, custom_color: '', menu_opacity: 1 };
 
 function browserPrefs() {
   try {
     const raw = JSON.parse(localStorage.getItem(BROWSER_PREFS_KEY) || '{}');
     const prefs = raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...browserDefaults, ...raw } : { ...browserDefaults };
+    prefs.wallpaper_tint = prefs.wallpaper_tint !== false;
     if (prefs.synenter !== true) delete prefs.synenter;
     delete prefs.in_game_ui;
     if (!raw || raw.desktop_defaults !== 1) {
@@ -716,22 +782,60 @@ function browserWallpaperList() {
   return { ok: true, wallpapers: imports, suggestions: builtins, current: prefs.wallpaper, name: chosen ? chosen.name : '', url: chosen ? chosen.url : '' };
 }
 
+const BROWSER_EXTERNAL_DEFAULTS = {"schema":3,"enabled":false,"acknowledged":false,"theme":"purple","opacity":1.0,"background_opacity":0.5,"stream_proof":false,"position":[40,120],"size":[610,660],"menu_key":45,"fps":60,"ignored":[],"esp":{"enabled":true,"boxes":"corner","skeleton":true,"names":true,"health":true,"distance":true,"tools":false,"tracers":false,"fill":false,"offscreen":true,"radar":false,"radar_range":250.0,"team_check":false,"team_color":false,"visible_only":false,"npcs":false,"max_distance":5000.0,"thickness":1.4,"color":[176,155,201,240],"fill_alpha":35},"aim":{"enabled":false,"mode":"mouse","key":2,"key_mode":"hold","part":"Head","priority":"cursor","fov":160.0,"show_fov":true,"center":"cursor","smooth_x":12.0,"smooth_y":12.0,"sensitivity":1.0,"prediction":false,"lead_x":0.12,"lead_y":0.08,"projectile_speed":0.0,"drop":0.0,"sticky":true,"team_check":true,"wall_check":false,"forcefield_check":true,"min_health":1.0,"max_distance":2000.0},"trigger":{"enabled":false,"key":5,"key_mode":"hold","delay":0.12,"interval":0.15,"head_only":false,"team_check":true,"wall_check":false,"forcefield_check":true,"max_distance":1000.0},"world":{"writes":true,"speed_enabled":false,"speed":32.0,"jump_enabled":false,"jump":75.0,"gravity_enabled":false,"gravity":120.0,"fov_enabled":false,"fov":90.0,"fullbright":false,"fog_disabled":false,"time_enabled":false,"time":12.0,"noclip":false,"fly":false,"fly_speed":60.0,"hitbox":false,"hitbox_size":6.0}};
+const BROWSER_EXTERNAL_SCHEMA = [
+  {"tab":"visuals","pane":"","title":"Visuals","controls":[{"field":"esp.enabled","label":"Enable ESP","kind":"bool"}]},
+  {"tab":"visuals","pane":"","title":"Player visuals","controls":[{"field":"esp.boxes","label":"Boxes","kind":"choice","choices":[{"value":"off","label":"Off"},{"value":"corner","label":"Corners"},{"value":"2d","label":"2D"},{"value":"3d","label":"3D"}]},{"field":"esp.skeleton","label":"Skeletons","kind":"bool"},{"field":"esp.names","label":"Player names","kind":"bool"},{"field":"esp.health","label":"Health bars","kind":"bool"},{"field":"esp.distance","label":"Distance","kind":"bool"},{"field":"esp.tools","label":"Equipped tools","kind":"bool"},{"field":"esp.tracers","label":"Tracers","kind":"bool"},{"field":"esp.fill","label":"Translucent fill","kind":"bool"},{"field":"esp.offscreen","label":"Offscreen arrows","kind":"bool"},{"field":"esp.thickness","label":"Line thickness","kind":"number","minimum":0.5,"maximum":4.0,"step":0.01},{"field":"esp.fill_alpha","label":"Fill opacity","kind":"number","minimum":5,"maximum":150,"step":1},{"field":"esp.color","label":"ESP color","kind":"color"}]},
+  {"tab":"visuals","pane":"","title":"Filters and radar","controls":[{"field":"esp.team_check","label":"Hide teammates","kind":"bool"},{"field":"esp.team_color","label":"Team colors","kind":"bool"},{"field":"esp.visible_only","label":"Visible players only","kind":"bool"},{"field":"esp.npcs","label":"Include NPCs","kind":"bool"},{"field":"esp.radar","label":"Radar","kind":"bool"},{"field":"esp.max_distance","label":"Maximum distance","kind":"number","minimum":25,"maximum":20000,"step":0.01},{"field":"esp.radar_range","label":"Radar range","kind":"number","minimum":25,"maximum":2000,"step":0.01}]},
+  {"tab":"combat","pane":"aim","title":"Aim","controls":[{"field":"aim.enabled","label":"Enable aimbot","kind":"bool"},{"field":"aim.mode","label":"Method","kind":"choice","choices":[{"value":"mouse","label":"Mouse"},{"value":"camera","label":"Camera"}]},{"field":"aim.key","label":"Activation","kind":"key","minimum":1,"maximum":255,"step":1},{"field":"aim.key_mode","label":"Key mode","kind":"choice","choices":[{"value":"hold","label":"Hold"},{"value":"toggle","label":"Toggle"}]},{"field":"aim.part","label":"Target part","kind":"choice","choices":[{"value":"Head","label":"Head"},{"value":"Torso","label":"Torso"},{"value":"Root","label":"Root"},{"value":"Closest","label":"Closest body part"}]},{"field":"aim.priority","label":"Priority","kind":"choice","choices":[{"value":"cursor","label":"Closest to cursor"},{"value":"distance","label":"Nearest player"},{"value":"health","label":"Lowest health"},{"value":"selected","label":"Selected player"}]},{"field":"aim.center","label":"FOV center","kind":"choice","choices":[{"value":"cursor","label":"Cursor"},{"value":"screen","label":"Screen center"}]},{"field":"aim.fov","label":"FOV radius","kind":"number","minimum":5,"maximum":1500,"step":0.01},{"field":"aim.show_fov","label":"Draw FOV","kind":"bool"},{"field":"aim.smooth_x","label":"Horizontal smoothing","kind":"number","minimum":1,"maximum":100,"step":0.01},{"field":"aim.smooth_y","label":"Vertical smoothing","kind":"number","minimum":1,"maximum":100,"step":0.01},{"field":"aim.sensitivity","label":"Mouse sensitivity","kind":"number","minimum":0.05,"maximum":5,"step":0.01},{"field":"aim.sticky","label":"Keep the same target","kind":"bool"}]},
+  {"tab":"combat","pane":"aim","title":"Target checks","controls":[{"field":"aim.team_check","label":"Skip teammates","kind":"bool"},{"field":"aim.wall_check","label":"Skip hidden players","kind":"bool"},{"field":"aim.forcefield_check","label":"Skip protected players","kind":"bool"},{"field":"aim.min_health","label":"Minimum health","kind":"number","minimum":0,"maximum":100000,"step":0.01},{"field":"aim.max_distance","label":"Maximum distance","kind":"number","minimum":25,"maximum":20000,"step":0.01}]},
+  {"tab":"combat","pane":"aim","title":"Prediction","controls":[{"field":"aim.prediction","label":"Velocity prediction","kind":"bool"},{"field":"aim.lead_x","label":"Horizontal lead (seconds)","kind":"number","minimum":0,"maximum":2,"step":0.01},{"field":"aim.lead_y","label":"Vertical lead (seconds)","kind":"number","minimum":0,"maximum":2,"step":0.01},{"field":"aim.projectile_speed","label":"Projectile speed","kind":"number","minimum":0,"maximum":100000,"step":0.01},{"field":"aim.drop","label":"Projectile gravity","kind":"number","minimum":0,"maximum":1000,"step":0.01}]},
+  {"tab":"combat","pane":"trigger","title":"Trigger","controls":[{"field":"trigger.enabled","label":"Enable triggerbot","kind":"bool"},{"field":"trigger.key","label":"Activation","kind":"key","minimum":1,"maximum":255,"step":1},{"field":"trigger.key_mode","label":"Key mode","kind":"choice","choices":[{"value":"hold","label":"Hold"},{"value":"toggle","label":"Toggle"}]},{"field":"trigger.delay","label":"Delay before firing (seconds)","kind":"number","minimum":0,"maximum":2,"step":0.01},{"field":"trigger.interval","label":"Time between shots (seconds)","kind":"number","minimum":0.05,"maximum":2,"step":0.01},{"field":"trigger.head_only","label":"Head only","kind":"bool"},{"field":"trigger.team_check","label":"Skip teammates","kind":"bool"},{"field":"trigger.wall_check","label":"Skip hidden players","kind":"bool"},{"field":"trigger.forcefield_check","label":"Skip protected players","kind":"bool"},{"field":"trigger.max_distance","label":"Maximum distance","kind":"number","minimum":25,"maximum":20000,"step":0.01}]},
+  {"tab":"world","pane":"","title":"Movement","controls":[{"field":"world.speed_enabled","label":"Custom walk speed","kind":"bool"},{"field":"world.speed","label":"Walk speed","kind":"number","minimum":1,"maximum":250,"step":0.01},{"field":"world.jump_enabled","label":"Custom jump","kind":"bool"},{"field":"world.jump","label":"Jump power/height","kind":"number","minimum":1,"maximum":300,"step":0.01},{"field":"world.noclip","label":"Noclip","kind":"bool"},{"field":"world.fly","label":"Fly with WASD","kind":"bool"},{"field":"world.fly_speed","label":"Fly speed","kind":"number","minimum":1,"maximum":300,"step":0.01}]},
+  {"tab":"world","pane":"","title":"Camera and environment","controls":[{"field":"world.fov_enabled","label":"Custom camera FOV","kind":"bool"},{"field":"world.fov","label":"Camera FOV","kind":"number","minimum":20,"maximum":120,"step":0.01},{"field":"world.gravity_enabled","label":"Custom gravity","kind":"bool"},{"field":"world.gravity","label":"Gravity","kind":"number","minimum":0,"maximum":1000,"step":0.01},{"field":"world.fullbright","label":"Fullbright","kind":"bool"},{"field":"world.fog_disabled","label":"Remove fog","kind":"bool"},{"field":"world.time_enabled","label":"Custom time of day","kind":"bool"},{"field":"world.time","label":"Time of day","kind":"number","minimum":0,"maximum":24,"step":0.01}]},
+  {"tab":"world","pane":"","title":"Hitboxes","controls":[{"field":"world.hitbox","label":"Larger enemy hitboxes","kind":"bool"},{"field":"world.hitbox_size","label":"Hitbox size","kind":"number","minimum":1,"maximum":20,"step":0.01}]} 
+];
+
+function browserExternalSettings() {
+  const settings = JSON.parse(JSON.stringify(BROWSER_EXTERNAL_DEFAULTS));
+  try {
+    const raw = JSON.parse(localStorage.getItem(BROWSER_EXTERNAL_KEY) || '{}');
+    for (const control of BROWSER_EXTERNAL_SCHEMA.flatMap(group => group.controls)) {
+      const [group, key] = control.field.split('.');
+      const value = raw?.[group]?.[key];
+      if (browserExternalValueValid(control, value)) settings[group][key] = value;
+    }
+  } catch {}
+  return settings;
+}
+
+function browserExternalValueValid(control, value) {
+  if (control.kind === 'bool') return typeof value === 'boolean';
+  if (control.kind === 'choice') return control.choices.some(choice => choice.value === value);
+  if (control.kind === 'color') return Array.isArray(value) && value.length === 4 && value.every(channel => Number.isInteger(channel) && channel >= 0 && channel <= 255);
+  return typeof value === 'number' && Number.isFinite(value) && value >= control.minimum && value <= control.maximum && (control.step !== 1 || Number.isInteger(value));
+}
+
 function browserApi() {
   const ok = (values = {}) => ({ ok: true, ...values });
   const globals = () => ({ items: [], owners: ['UserGameSettings'], types: ['bool', 'int', 'float', 'string', 'token'], path: '', error: '', exists: false });
+  let externalSettings = browserExternalSettings();
+  let externalRevision = 0;
   return {
     get_state: () => {
       const prefs = browserPrefs();
       return ok({ version: window.syntaxVersion, revision: 1, rows: [], status: { state: 'waiting', flags: {}, revision: 0 }, catalog_revision: 0, preset_revision: 0,
-        logs: [], update: { state: 'current' }, startup: { state: 'ready', message: 'Ready', completed: 4, total: 4 }, settings: prefs,
-        capabilities: { auto_update: false, external: false }, external: { enabled: false, running: false, supported: false, path: '' },
+        logs: [], update: { state: 'current' }, startup: { state: 'ready', message: 'Ready', completed: 4, total: 4 }, settings: { ...prefs, synenter: true },
+        capabilities: { auto_update: false, external: true }, external: { enabled: prefs.external_enabled, acknowledged: true, running: false, supported: true, path: '' },
         dump: {}, configs: { state: 'offline' }, window_active: true, custom: browserCustom(prefs) });
     },
-    save_preferences: (rpc, motion, snow, theme, tray, startup, LockF, auto_update, external_enabled, stream_proof, wallpaper, custom_color, menu_opacity) => {
+    save_preferences: (rpc, motion, snow, theme, tray, startup, LockF, auto_update, external_enabled, stream_proof, wallpaper, custom_color, menu_opacity, wallpaper_tint = null) => {
       const previous = browserPrefs();
       const values = { ...previous, rpc: !!rpc, motion: !!motion, snow: snow !== false, theme: theme || previous.theme,
-        tray: !!tray, startup: !!startup, LockF: LockF !== false, auto_update: auto_update === null || auto_update === undefined ? previous.auto_update : !!auto_update, external_enabled: false, stream_proof: false,
+        tray: !!tray, startup: !!startup, LockF: LockF !== false, auto_update: auto_update === null || auto_update === undefined ? previous.auto_update : !!auto_update,
+        external_enabled: external_enabled === null || external_enabled === undefined ? previous.external_enabled : !!external_enabled, stream_proof: !!stream_proof,
         wallpaper: wallpaper === null || wallpaper === undefined ? previous.wallpaper : String(wallpaper || ''),
+        wallpaper_tint: wallpaper_tint === null || wallpaper_tint === undefined ? previous.wallpaper_tint : wallpaper_tint !== false,
         custom_color: /^#[a-f0-9]{6}$/i.test(custom_color || '') ? custom_color.toLowerCase() : '',
         menu_opacity: Number(menu_opacity) >= .5 && Number(menu_opacity) <= 1 ? Number(menu_opacity) : 1 };
       values.wallpaper_name = (browserWallpaperList().suggestions.concat(browserImports().map(item => ({ id: item.id, name: item.name }))).find(item => (item.id || item.file) === values.wallpaper) || {}).name || '';
@@ -769,22 +873,51 @@ function browserApi() {
       return browserWallpaperList();
     },
     show_main_window: () => ok(), complete_startup: () => ok(), minimize_window: () => ok(), close_window: () => ok(),
-    open_discord: () => ok(), open_release: () => ok(), open_catalog_source: () => ok(), check_updates: () => ok(), install_update: () => ok(),
+    open_discord: () => { window.open('https://discord.gg/98HWke3zMg', '_blank', 'noopener,noreferrer'); return ok(); },
+    open_release: () => { window.open('https://github.com/Astraliscute/Syntax/releases/latest', '_blank', 'noopener,noreferrer'); return ok(); },
+    open_catalog_source: () => { window.open('https://offsets.imtheo.lol/fflags.hpp', '_blank', 'noopener,noreferrer'); return ok(); },
+    check_updates: () => ({ ok: false, error: 'Update checks require the desktop app' }),
+    install_update: () => ({ ok: false, error: 'Update installation requires the desktop app' }),
     get_catalog: () => ok({ items: [], count: 0, total: 0, page: 0, more: false, revision: 0 }),
     get_presets: () => ok({ items: [], revision: 0, catalog_revision: 0 }),
     get_community: () => ok({ items: [], revision: 0, catalog_revision: 0 }),
     get_global_settings: () => ok(globals()), set_global_setting: () => ok(globals()), delete_global_setting: () => ok(globals()),
     get_raw_flags: () => ok({ content: '{}' }), set_raw_flags: () => ok(), inspect_flags: () => ok({ rows: [] }), debloat_draft: () => ok({ rows: [], removed: 0 }),
-    get_external_view: () => ok({ revision: 0, data: null }), set_external_setting: () => ok(), external_command: () => ok(),
+    begin_external_ack: () => ok({ acknowledged: true }),
+    get_external_view: () => ok({ revision: String(externalRevision), data: { settings: externalSettings, schema: BROWSER_EXTERNAL_SCHEMA,
+      snapshot: { state: 'waiting', message: 'Waiting for Roblox', players: [], selected: 0, explorer: {}, writes: false, menu_open: true } } }),
+    set_external_setting: (field, value) => {
+      const control = BROWSER_EXTERNAL_SCHEMA.flatMap(group => group.controls).find(item => item.field === field);
+      if (field !== 'ignored' && (!control || !browserExternalValueValid(control, value))) return { ok: false, error: 'Invalid setting' };
+      if (field === 'ignored' && (!Array.isArray(value) || value.length > 128 || !value.every(Number.isSafeInteger))) return { ok: false, error: 'Invalid setting' };
+      const next = JSON.parse(JSON.stringify(externalSettings));
+      const [group, key] = field.split('.');
+      if (key) next[group][key] = value;
+      else next[group] = value;
+      try { localStorage.setItem(BROWSER_EXTERNAL_KEY, JSON.stringify(next)); }
+      catch { return { ok: false, error: BROWSER_STORAGE_ERROR }; }
+      externalSettings = next;
+      externalRevision++;
+      return ok({ settings: externalSettings });
+    },
+    external_command: () => ({ ok: false, error: 'Roblox connection required' }),
+    select_offset_source: source => {
+      if (!['theo', 'local'].includes(source)) return { ok: false, error: 'Invalid offsets source' };
+      if (!browserSavePrefs({ ...browserPrefs(), offset_source: source })) return { ok: false, error: BROWSER_STORAGE_ERROR };
+      return ok();
+    },
+    sync_offsets: () => ({ ok: false, error: 'Roblox connection required' }),
+    dump_offsets: () => ({ ok: false, error: 'Roblox connection required' }),
+    cancel_dump: () => ({ ok: false, cancelled: true }),
     refresh_configs: () => ok({ state: 'offline' }),
   };
 }
 
 if (!window.syntaxNative && !window.pywebview?.api) {
   window.__syntaxBrowserMode = true;
-  window.syntaxPreferences = { ...browserDefaults, ...browserPrefs() };
+  window.syntaxPreferences = { ...browserDefaults, ...browserPrefs(), synenter: true };
   window.syntaxCustom = browserCustom(window.syntaxPreferences);
-  window.syntaxExternal = { settings: {}, schema: [] };
+  window.syntaxExternal = { settings: browserExternalSettings(), schema: BROWSER_EXTERNAL_SCHEMA };
   window.syntaxLogoColors = { ...BROWSER_THEME_COLORS, ...BROWSER_CUSTOM_LOGO_COLORS };
   window.pywebview = { api: browserApi() };
 }
@@ -792,11 +925,6 @@ if (!window.syntaxNative && !window.pywebview?.api) {
 const logoSourceImage = new Image();
 logoSourceImage.onload = () => {
   customLogoCache.clear();
-  if (window.__syntaxBrowserMode) {
-    for (const [name, color] of Object.entries(window.syntaxLogoColors || {})) {
-      window.syntaxLogos[name] = tintedLogo(color);
-    }
-  }
   updateEffects();
 };
 logoSourceImage.src = window.syntaxLogoSource || '';
@@ -841,11 +969,11 @@ const updateNames = { unconfigured: '', checking: 'Checking', available: 'Update
 const app = {
   version: 'v2.1', updateSeen: '', updateDismissed: '',
   page: window.syntaxInitialPage === 'external' && window.syntaxPreferences.synenter === true ? 'external' : 'flags', rows: [], presets: [], revision: -1, status: { state: 'waiting', flags: {} },
-  settings: { rpc: true, motion: true, snow: true, theme: 'purple', tray: true, startup: true, offset_source: 'theo', LockF: true, auto_update: true, external_enabled: false, stream_proof: false, wallpaper: 'builtin-nebula', wallpaper_name: 'Purple Nebula', custom_color: '', menu_opacity: 1, ...window.syntaxPreferences }, update: { state: 'unconfigured' },
+  settings: { rpc: true, motion: true, snow: true, theme: 'purple', tray: true, startup: true, offset_source: 'theo', LockF: true, auto_update: true, external_enabled: false, stream_proof: false, wallpaper: 'builtin-grid', wallpaper_name: 'Light Grid', wallpaper_tint: true, custom_color: '', menu_opacity: 1, ...window.syntaxPreferences }, update: { state: 'unconfigured' },
   capabilities: { auto_update: false, external: false }, external: { enabled: false, running: false, supported: false, path: '' }, externalEnabling: false,
   logs: [], logId: 0, query: '', filter: 'all', limit: 100,
   loaded: false, ready: false, opening: false, startupDelayed: false, startupState: { state: 'connecting', message: 'Loading...', completed: 0, total: 4 }, polling: null, modal: null, returnFocus: null,
-  presetRevision: -1, libraryCatalogRevision: -1, catalogRevision: -1, draft: null, community: [], dump: {}, configs: {}, windowActive: true, rowsPending: false,
+  presetRevision: -1, libraryCatalogRevision: -1, catalogRevision: -1, draft: null, community: [], dump: {}, offsets: {}, configs: {}, windowActive: true, rowsPending: false,
   wallpaperFile: null, wallpaperUrl: '', wallpaperItems: [], wallpaperSuggestions: [], wallpaperBusy: false, wallpapersLoaded: false,
   catalog: { items: [], count: 0, total: 0, page: 0, more: false, query: '', loading: false, loaded: false, error: '', serial: 0, sourceRevision: -1 },
   globalSettings: { items: [], owners: [], types: ['bool', 'int', 'float', 'string', 'token'], path: '', error: '', exists: false, loaded: false, query: '' },
@@ -870,6 +998,9 @@ let wallpaperLoad = null;
 let wallpaperVersion = 0;
 let appearanceKey = '';
 let appearanceLogo = 'purple';
+let wallpaperTintKey = '';
+let wallpaperGridItems = null;
+let wallpaperGridFile = '';
 const rowIndex = { source: null, ids: new Map(), suffixes: new Set() };
 const DRAFT_ROW_LIMIT = 200;
 const pageEdits = new Map();
@@ -1171,6 +1302,7 @@ function settingsPage() {
         <div class="settingrow"><span>Background photo</span><div class="actions"><button class="btn small" data-action="wallpaper-upload" ${app.wallpaperBusy ? 'disabled' : ''}>${icon('upload')}${app.wallpaperBusy ? 'Saving…' : 'Choose image'}</button><button class="btn small ghost" data-action="wallpaper-remove" ${app.wallpaperBusy || !app.settings.wallpaper ? 'disabled' : ''}>Remove</button></div></div>
         <input type="file" id="wallpaper-file" accept="image/png,image/jpeg,image/webp" hidden>
         <div class="wallpaper-grid" id="wallpaper-grid"><p class="muted">Loading wallpapers…</p></div>
+        <div class="settingrow"><span>Match menu color</span><button class="toggle large" role="switch" aria-label="Match menu color" aria-checked="${app.settings.wallpaper_tint !== false}" data-preference="wallpaper_tint"></button></div>
       </div>
       <div class="customize-colors">
         <label class="settingrow"><span>Color theme</span><select class="select" id="theme-select">${[...themeNames, 'custom'].map(theme => `<option value="${theme}" ${app.settings.theme === theme ? 'selected' : ''}>${theme[0].toUpperCase() + theme.slice(1)}</option>`).join('')}</select></label>
@@ -1181,9 +1313,9 @@ function settingsPage() {
     <div class="settings-column">
     <section class="card"><div class="cardhead">${icon('settings')}<h2>Appearance</h2></div><div class="cardbody">${toggle('snow', 'Snowfall')}${toggle('motion', 'Animations')}${toggle('rpc', 'Discord Presence')}</div></section>
     <section class="card"><div class="cardhead">${icon('flag')}<h2>Offsets</h2></div><div class="cardbody">
-      <label class="settingrow"><span>Source</span><select class="select" id="offset-source"><option value="theo" ${app.settings.offset_source === 'theo' ? 'selected' : ''}>theo (default)</option><option value="local" ${app.settings.offset_source === 'local' ? 'selected' : ''}>Local dump</option></select></label>
-      <div class="actions">${button('Dump offsets', 'dump-offsets', 'download')}${button('Cancel', 'dump-cancel')}${button('Refresh', 'sync', 'refresh')}</div>
-      <p class="update-label" id="dump-status"></p><p class="update-label">Choose Local dump to use the offsets you saved.</p>
+      <label class="settingrow"><span>Source</span><select class="select" id="offset-source"><option value="theo" ${app.settings.offset_source === 'theo' ? 'selected' : ''}>theo (automatic)</option><option value="local" ${app.settings.offset_source === 'local' ? 'selected' : ''}>Local dump</option></select></label>
+      <div class="actions"><span class="actions" id="local-offset-actions" ${app.settings.offset_source === 'local' ? '' : 'hidden'}>${button('Dump offsets', 'dump-offsets', 'download')}${button('Cancel', 'dump-cancel')}</span>${button('Refresh', 'sync', 'refresh')}</div>
+      <p class="update-label" id="dump-status" ${app.settings.offset_source === 'local' ? '' : 'hidden'}></p><p class="update-label" id="offset-source-detail">${app.settings.offset_source === 'local' ? 'Use offsets from your local dump.' : 'Your Roblox version is detected automatically. Matching offsets load from theo.'}</p>
       <div class="hr"></div>${button('Check FFlags', 'validate', 'check')}
     </div></section>
     </div>
@@ -1238,13 +1370,19 @@ function applyWallpaper() {
   if (layer && layer.dataset.file !== app.wallpaperFile) {
     layer.style.backgroundImage = app.wallpaperUrl ? image : '';
     layer.dataset.file = app.wallpaperFile;
+    layer.dataset.builtin = String(BUILTIN_WALLPAPERS.some(item => item.id === app.wallpaperFile));
   }
+  updateWallpaperTint();
 }
 
 function renderWallpapers() {
   const grid = document.getElementById('wallpaper-grid');
   if (!grid) return;
-  grid.innerHTML = app.wallpaperItems.length ? app.wallpaperItems.map(item => `<button class="wallpaper-item ${item.selected ? 'selected' : ''}" data-wallpaper="${esc(item.file)}" aria-pressed="${item.selected}" ${app.wallpaperBusy ? 'disabled' : ''}><img src="${item.url}" alt="" loading="lazy" decoding="async"><span>${esc(item.name)}</span>${item.selected ? '<b>✓</b>' : ''}</button>`).join('') : '<p class="muted">No saved wallpapers yet.</p>';
+  if (wallpaperGridItems === app.wallpaperItems && wallpaperGridFile === app.wallpaperFile && grid.dataset.rendered === 'true') { updateWallpaperBusy(); return; }
+  grid.innerHTML = app.wallpaperItems.length ? app.wallpaperItems.map(item => `<button class="wallpaper-item ${item.selected ? 'selected' : ''}" data-wallpaper="${esc(item.file)}" data-builtin="${item.builtin === true}" aria-pressed="${item.selected}" ${app.wallpaperBusy ? 'disabled' : ''}><img src="${item.url}" alt="" loading="lazy" decoding="async"><span>${esc(item.name)}</span>${item.selected ? '<b>✓</b>' : ''}</button>`).join('') : '<p class="muted">No saved wallpapers yet.</p>';
+  grid.dataset.rendered = 'true';
+  wallpaperGridItems = app.wallpaperItems;
+  wallpaperGridFile = app.wallpaperFile;
   updateWallpaperBusy();
 }
 
@@ -1332,7 +1470,7 @@ function mergePreferences(settings) {
 function externalPage() {
   if (app.settings.synenter !== true) return flagsPage();
   if (!app.external.enabled) return head('External') + `<div class="empty" id="external-idle" role="status" aria-busy="${app.externalEnabling}">${externalIdleLabel()}</div>`;
-  return head('External', '<span id="external-live-status"></span><span class="muted mono" id="external-live-version"></span><button class="btn" data-external-command="refresh">Refresh offsets</button><button class="btn ghost" data-action="external-disable">Disable</button>') +
+  return head('External', '<span id="external-live-status"></span><span class="muted mono" id="external-live-version"></span><button class="btn" data-external-command="refresh">Refresh offsets</button>') +
     `<div class="external-tabs" role="tablist" aria-label="External features">${externalTabs.map(([id, title]) => `<button class="filter ${externalModel.tab === id ? 'active' : ''}" role="tab" aria-selected="${externalModel.tab === id}" data-external-tab="${id}">${title}</button>`).join('')}</div><div id="external-body">${externalBody()}</div>`;
 }
 
@@ -1759,6 +1897,11 @@ async function refreshCommunity() {
 }
 
 function updateJobs() {
+  const offsetSource = document.getElementById('offset-source-detail');
+  if (offsetSource && app.settings.offset_source === 'theo') {
+    const label = [app.offsets.message, app.offsets.version].filter(Boolean).join(' · ');
+    offsetSource.textContent = label || 'Your Roblox version is detected automatically. Matching offsets load from theo.';
+  }
   const dump = document.getElementById('dump-status');
   if (dump) {
     dump.textContent = (app.dump.message || 'Ready') + (app.dump.count ? ` · ${app.dump.count} offsets` : '');
@@ -2159,7 +2302,7 @@ async function poll(force = false) {
       if (data.status) app.status = data.status;
       const externalChanged = data.external && app.external.enabled !== data.external.enabled;
       mergePreferences({ ...data.settings, ...pendingPreferences });
-      Object.assign(app, { version: window.syntaxVersion || data.version || app.version, update: data.update, capabilities: data.capabilities || app.capabilities, external: data.external || app.external, revision: data.revision, dump: data.dump || {}, configs: data.configs || {}, windowActive: data.window_active !== false });
+      Object.assign(app, { version: window.syntaxVersion || data.version || app.version, update: data.update, capabilities: data.capabilities || app.capabilities, external: data.external || app.external, revision: data.revision, dump: data.dump || {}, offsets: data.offsets || {}, configs: data.configs || {}, windowActive: data.window_active !== false });
       if ((!app.external.enabled || !app.external.running) && ['queued', 'running'].includes(luaModel.current.state)) finishLua('cancelled');
       if (externalChanged && app.ready && app.page === 'external') render();
       if (data.custom) window.syntaxCustom = data.custom;
@@ -2227,6 +2370,10 @@ function updateEffects() {
     }
     appearanceLogo = customActive ? 'custom' : theme;
   }
+  if (window.__syntaxBrowserMode && !customActive && !window.syntaxLogos[appearanceLogo]) {
+    const generated = tintedLogo(window.syntaxLogoColors[appearanceLogo]);
+    if (generated) window.syntaxLogos[appearanceLogo] = generated;
+  }
   const logoKey = customActive ? 'custom:' + color : appearanceLogo;
   const logo = customActive ? tintedLogo(color) || window.syntaxLogos.purple : window.syntaxLogos[appearanceLogo] || window.syntaxLogos.purple;
   if (logo) {
@@ -2236,6 +2383,7 @@ function updateEffects() {
     const favicon = document.querySelector('link[rel="icon"]');
     if (favicon && favicon.href !== logo) favicon.href = logo;
   }
+  updateWallpaperTint();
   window.snowfall?.setEnabled(app.ready && app.settings.snow);
   if (app.ready && app.settings.synenter === true && app.external.enabled && app.page === 'external' && app.windowActive && !document.hidden) {
     if (!externalView) startExternalView();
@@ -2244,6 +2392,28 @@ function updateEffects() {
 
 function colorChannels(color) {
   return [1, 3, 5].map(index => parseInt(color.slice(index, index + 2), 16));
+}
+
+function colorHsl(color) {
+  const [red, green, blue] = colorChannels(color).map(channel => channel / 255);
+  const high = Math.max(red, green, blue), low = Math.min(red, green, blue), delta = high - low;
+  const lightness = (high + low) / 2;
+  if (!delta) return [0, 0, lightness];
+  const hue = (high === red ? ((green - blue) / delta + 6) % 6 : high === green ? (blue - red) / delta + 2 : (red - green) / delta + 4) * 60;
+  return [hue, delta / (1 - Math.abs(2 * lightness - 1)), lightness];
+}
+
+function updateWallpaperTint() {
+  const key = `${app.settings.wallpaper_tint !== false}:${menuColor()}`;
+  if (key === wallpaperTintKey) return;
+  wallpaperTintKey = key;
+  let filter = 'none';
+  if (app.settings.wallpaper_tint !== false && menuColor() !== BROWSER_THEME_COLORS.purple) {
+    const [hue, saturation, lightness] = colorHsl(menuColor());
+    const [baseHue, baseSaturation, baseLightness] = colorHsl(BROWSER_THEME_COLORS.purple);
+    filter = `hue-rotate(${(hue - baseHue).toFixed(2)}deg) saturate(${Math.min(3, saturation / baseSaturation).toFixed(3)}) brightness(${Math.max(.5, Math.min(1.35, lightness / baseLightness)).toFixed(3)})`;
+  }
+  document.body.style.setProperty('--wallpaper-filter', filter);
 }
 
 function menuColor() {
@@ -2329,7 +2499,7 @@ function savePreferences(patch) {
   pendingPreferences = { ...pendingPreferences, ...patch };
   const operation = preferenceQueue.then(async () => {
     const next = { ...app.settings, ...patch };
-    const result = await api('save_preferences', next.rpc, next.motion, next.snow, next.theme, next.tray, next.startup, next.LockF !== false, next.auto_update !== false, next.external_enabled === true, next.stream_proof === true, null, next.custom_color ?? '', next.menu_opacity ?? 1);
+    const result = await api('save_preferences', next.rpc, next.motion, next.snow, next.theme, next.tray, next.startup, next.LockF !== false, next.auto_update !== false, next.external_enabled === true, next.stream_proof === true, null, next.custom_color ?? '', next.menu_opacity ?? 1, next.wallpaper_tint !== false);
     if (result.ok) {
       mergePreferences({ ...next, ...(result.preferences || {}) });
       if ('external_enabled' in patch) {
@@ -2435,7 +2605,6 @@ async function enableExternal() {
 }
 
 const actions = {
-  'external-disable': () => savePreferences({ external_enabled: false }),
   'startup-continue': () => act('complete_startup'),
   'startup-update': () => act('install_update'),
   'startup-check': () => act('check_updates'),
@@ -2671,6 +2840,10 @@ document.addEventListener('change', async event => {
   if (element.id === 'offset-source') {
     const result = await act('select_offset_source', [element.value]);
     if (!result.ok) element.value = app.settings.offset_source;
+    const local = app.settings.offset_source === 'local';
+    document.getElementById('local-offset-actions').hidden = !local;
+    document.getElementById('dump-status').hidden = !local;
+    document.getElementById('offset-source-detail').textContent = local ? 'Use offsets from your local dump.' : 'Your Roblox version is detected automatically. Matching offsets load from theo.';
     return;
   }
   if (element.dataset.value) {

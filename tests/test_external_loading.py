@@ -522,6 +522,7 @@ class ExternalLoadingStateTests(unittest.TestCase):
             return FIXTURES['Response'](json.dumps(changed))
 
         store = syntax.ExternalProfileStore(self.directory.name, get=fetch)
+        self.addCleanup(store.close)
         path = store.save(self.process.profile)
         pending = None
         try:
@@ -601,6 +602,7 @@ class ExternalLoadingStateTests(unittest.TestCase):
                     return FIXTURES['Response'](json.dumps(changed))
 
                 store = syntax.ExternalProfileStore(self.directory.name, get=Mock(side_effect=fetch))
+                self.addCleanup(store.close)
                 store.save(self.process.profile)
 
                 def read():

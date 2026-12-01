@@ -21,6 +21,7 @@ class ExternalUnlockTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.app = syntax.Api(self.temp.name, controller=Mock())
+        self.addCleanup(self.app.offset_store.close)
         self.addCleanup(self.app.shutdown)
         self.sequence = "control|1|2|3|4|5|6|7|8|9|enter"
 

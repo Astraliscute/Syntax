@@ -233,5 +233,15 @@ class ProgramOnlyTests(unittest.TestCase):
         keys.close.assert_called_once()
 
 
+class BrowserPreviewContractTests(unittest.TestCase):
+    def test_standalone_controls_match_native_defaults_and_schema(self):
+        html = (syntax.ROOT / 'ui.html').read_text(encoding='utf-8')
+        decoder = json.JSONDecoder()
+        defaults = decoder.raw_decode(html.split('const BROWSER_EXTERNAL_DEFAULTS = ', 1)[1])[0]
+        schema = decoder.raw_decode(html.split('const BROWSER_EXTERNAL_SCHEMA = ', 1)[1])[0]
+        self.assertEqual(defaults, syntax.default_external_settings())
+        self.assertEqual(schema, [group for group in syntax.external_ui_schema() if group['tab'] != 'settings'])
+
+
 if __name__ == '__main__':
     unittest.main()

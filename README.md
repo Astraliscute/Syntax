@@ -61,7 +61,7 @@ For source users (64-bit Python 3.10+):
 
 ```powershell
 py -3 -m pip install -r requirements.txt
-py -3 syntax.py
+py -3 main.py
 
 ```
 
@@ -72,6 +72,71 @@ current directory and respects `BROWSER` if set:
 ```bash
 ./pre-main.sh                       # Default browser
 BROWSER=firefox ./pre-main.sh       # Force Firefox
+```
+
+You can also open `ui.html` directly. All pages and External controls are visible
+in the browser, and appearance and External control values are saved locally.
+Connecting to Roblox and applying changes still require the Windows application.
+
+The navigation sits at the top with icons centered in the window. Hovering a tab
+reveals its name and moves the following icons to the right. Discord and Credits
+remain icons only. Syntax continues to display v2.1.
+
+Light Grid is the default background for a fresh configuration. In Settings,
+Customize, **Match menu color** starts enabled and colors the bundled backgrounds
+and their thumbnails together. Turn it off to restore their original colors.
+Uploaded photos retain their own colors, and saved background choices are kept.
+
+Snowfall follows the display refresh without a timer delay. Transparency is
+applied in the drawing colors to avoid an extra full-window compositing pass.
+Snow accumulates above the connection status bar and follows changes to the
+window and status bar size. Hidden windows pause the animation and retain the
+accumulation.
+
+## Offsets and Built-In Offset Dumper
+
+Syntax detects the running Roblox version, or the newest complete local
+installation when Roblox is closed, and requests that version from theo. An
+unknown or unavailable version is reported rather than using another build's
+offsets. No Roblox version is pinned in the source.
+
+Offsets are cached in an isolated system temporary directory for the current
+Syntax session and removed during normal shutdown. Local dumps remain available
+through the Local dump source.
+
+## Build and Verify
+
+From a Windows environment with the dependencies installed:
+
+```powershell
+py -3 main.py --build
+```
+
+Run the Python regression checks with:
+
+```bash
+python3 -m unittest discover -s tests
+python3 main.py --test
+```
+
+The browser regression suite requires Playwright and Firefox. Point
+`PLAYWRIGHT_MODULE` at the installed package when it is outside the project:
+
+```bash
+node tests/ui-browser.js --smoke
+```
+
+The browser suite checks frame pacing, accumulated snow visibility, resizing,
+pause/resume behavior, and the existing controls. A headless comparison at
+1920×1080 with 125% scaling measured snowfall at about 59–60 FPS in Chromium
+and Firefox after this change. Firefox previously measured about 18–19 FPS at
+that size. These measurements do not establish native Windows performance.
+
+Measure warm offset refreshes and unchanged Explorer views with the isolated
+fixtures below. These measurements do not include a live Roblox session:
+
+```bash
+python3 tests/benchmark_backend.py
 ```
 
 ## Issues

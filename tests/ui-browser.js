@@ -118,12 +118,39 @@ async function writeSource(page, source) {
   }, source);
 }
 
+async function preview(page) {
+  await page.evaluate(() => {
+    for (const key of [BROWSER_PREFS_KEY, BROWSER_WALL_KEY, BROWSER_EXTERNAL_KEY]) localStorage.removeItem(key);
+  });
+  await page.reload();
+  await page.waitForFunction(() => app.ready && logoSourceImage.complete && logoSourceImage.naturalWidth > 0);
+  await page.evaluate(async () => {
+    clearTimeout(pollTimer);
+    if (app.polling) await app.polling;
+    clearTimeout(pollTimer);
+    clearTimeout(startupTimer);
+    await savePreferences({ snow: false, motion: false });
+    switchPage('settings');
+    await loadWallpapers();
+  });
+}
+
 async function click(page, selector) {
   await page.evaluate(selector => {
     const button = document.querySelector(selector);
     if (!button) throw new Error('Missing DOM button: ' + selector);
     button.click();
   }, selector);
+}
+
+async function imagePixels(page, image) {
+  await image.scrollIntoViewIfNeeded();
+  await image.evaluate(image => image.decode());
+  const bounds = await image.boundingBox();
+  return page.screenshot({ animations: 'disabled', clip: {
+    x: Math.round(bounds.x + bounds.width / 2) - 16, y: Math.round(bounds.y + bounds.height / 2) - 8,
+    width: 32, height: 16,
+  } });
 }
 
 async function terminal(page) {
@@ -155,6 +182,345 @@ function cleaned(result) {
 
 const tests = [];
 const test = (name, body) => tests.push({ name, body });
+
+test('snowfall follows the display refresh without delaying frames or starting duplicate loops', async page => {
+  const result = await page.evaluate(async () => {
+    const request = window.requestAnimationFrame.bind(window);
+    const snow = window.snowfall;
+    let frames = 0, paints = 0, callbacks = 0, monitor = 0;
+    window.requestAnimationFrame = callback => request(time => {
+      if (callback === snow.tick) callbacks++;
+      const previous = snow.lastTime;
+      callback(time);
+      if (snow.enabled && snow.lastTime !== previous) paints++;
+    });
+    const refresh = () => { frames++; monitor = request(refresh); };
+    try {
+      app.settings.snow = true;
+      updateEffects();
+      for (let index = 0; index < 10; index++) snow.start();
+      monitor = request(refresh);
+      const started = performance.now();
+      await new Promise(resolve => setTimeout(resolve, 1200));
+      return { frames, paints, callbacks, elapsed: performance.now() - started };
+    } finally {
+      snow.setEnabled(false);
+      app.settings.snow = false;
+      cancelAnimationFrame(monitor);
+      window.requestAnimationFrame = request;
+    }
+  });
+  assert.ok(result.frames >= 10, JSON.stringify(result));
+  assert.ok(result.paints >= result.frames * .9, JSON.stringify(result));
+  assert.ok(result.paints <= result.frames + 1, JSON.stringify(result));
+  assert.ok(result.callbacks <= result.frames + 1, JSON.stringify(result));
+});
+
+test('snow accumulates above the status bar and follows its height and window resizes', async page => {
+  await page.evaluate(() => { app.settings.snow = true; switchPage('flags'); updateEffects(); });
+  for (const [width, height, footerHeight] of [[1240, 800, 28], [950, 700, 46], [390, 600, 28]]) {
+    await page.setViewportSize({ width, height });
+    await page.locator('.connection').evaluate((footer, height) => { footer.style.minHeight = height + 'px'; }, footerHeight);
+    await page.waitForFunction(() => Math.abs(snowfall.canvas.getBoundingClientRect().bottom - document.querySelector('.connection').getBoundingClientRect().top) < 1);
+    const result = await page.evaluate(() => {
+      const snow = window.snowfall;
+      const footer = document.querySelector('.connection').getBoundingClientRect();
+      for (let index = 0; index < 30; index++) snow.settle(window.innerWidth / 2, 2);
+      const bank = Math.floor(window.innerWidth / 2 / 6);
+      const bounds = snow.canvas.getBoundingClientRect();
+      const x = Math.round(window.innerWidth / 2);
+      return { surface: bounds.top + snow.height - snow.surface(bank), bottom: bounds.bottom, footer: footer.top,
+        canvasHeight: snow.canvas.height, expectedHeight: Math.round(snow.height * snow.ratio),
+        bank: snow.banks[bank], finite: snow.particles.every(particle => [particle.x, particle.y].every(Number.isFinite)),
+        status: document.getElementById('side-status').textContent,
+        overlay: !!document.elementFromPoint(x, footer.top + footer.height / 2)?.closest('.connection') };
+    });
+    assert.ok(result.bank > 20, JSON.stringify(result));
+    assert.ok(result.surface < result.footer - 20, JSON.stringify(result));
+    assert.ok(Math.abs(result.bottom - result.footer) < 1, JSON.stringify(result));
+    assert.equal(result.canvasHeight, result.expectedHeight);
+    assert.equal(result.finite, true);
+    assert.equal(result.status, 'Waiting for Roblox');
+    assert.equal(result.overlay, true);
+  }
+});
+
+test('hidden snowfall pauses and resumes with one loop while preserving accumulated snow', async page => {
+  const result = await page.evaluate(async () => {
+    const hidden = Object.getOwnPropertyDescriptor(document, 'hidden');
+    const snow = window.snowfall;
+    let paused = false;
+    try {
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => paused });
+      app.settings.snow = true;
+      updateEffects();
+      snow.settle(30, 2);
+      paused = true;
+      document.dispatchEvent(new Event('visibilitychange'));
+      const before = snow.particles.map(particle => [particle.x, particle.y]);
+      const bank = snow.banks[5];
+      await new Promise(resolve => setTimeout(resolve, 80));
+      const stopped = snow.frame === 0 && JSON.stringify(before) === JSON.stringify(snow.particles.map(particle => [particle.x, particle.y]));
+      paused = false;
+      document.dispatchEvent(new Event('visibilitychange'));
+      await new Promise(resolve => setTimeout(resolve, 80));
+      const resumed = JSON.stringify(before) !== JSON.stringify(snow.particles.map(particle => [particle.x, particle.y]));
+      snow.setEnabled(false);
+      const released = snow.frame === 0 && snow.canvas.width === 1 && snow.canvas.height === 1 && snow.particles.length === 0;
+      snow.setEnabled(true);
+      return { stopped, resumed, released, bankRetained: snow.banks[5] > bank * .99 };
+    } finally {
+      snow.setEnabled(false);
+      app.settings.snow = false;
+      if (hidden) Object.defineProperty(document, 'hidden', hidden);
+      else delete document.hidden;
+    }
+  });
+  assert.deepEqual(result, { stopped: true, resumed: true, released: true, bankRetained: true });
+});
+
+test('top navigation reveals the hovered label and pushes following icons', async page => {
+  await page.evaluate(() => { app.settings.motion = true; switchPage('flags'); });
+  await page.mouse.move(600, 200);
+  const initial = await page.evaluate(() => {
+    const tabs = [...document.querySelectorAll('.top-navigation .navbtn')];
+    return tabs.map(tab => ({ x: tab.getBoundingClientRect().x, width: tab.getBoundingClientRect().width,
+      opacity: getComputedStyle(tab.querySelector('.nav-label')).opacity,
+      label: tab.getAttribute('aria-label'), icons: tab.querySelectorAll('svg').length }));
+  });
+  assert.ok(initial.every(tab => tab.opacity === '0' && Math.abs(tab.width - 36) < 1));
+  assert.ok(initial.every(tab => tab.label && tab.icons === 1));
+  assert.ok(Math.abs((initial[0].x + initial.at(-1).x + initial.at(-1).width) / 2 - 620) < 1, 'default icons are centered in the window');
+  await page.locator('.top-navigation [data-page="browse"]').hover();
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-page="browse"] .nav-label')).opacity === '1');
+  await page.evaluate(() => Promise.all(document.querySelector('[data-page="browse"] .nav-label').getAnimations().map(animation => animation.finished)));
+  const expanded = await page.evaluate(() => [...document.querySelectorAll('.top-navigation .navbtn')].map(tab => ({
+    x: tab.getBoundingClientRect().x, width: tab.getBoundingClientRect().width,
+    opacity: getComputedStyle(tab.querySelector('.nav-label')).opacity,
+  })));
+  const growth = expanded[1].width - initial[1].width;
+  assert.ok(growth > 30);
+  assert.equal(expanded[0].x, initial[0].x);
+  assert.equal(expanded[1].x, initial[1].x);
+  assert.ok(expanded.slice(2).every((tab, index) => Math.abs(tab.x - initial[index + 2].x - growth) < 1));
+  assert.ok(expanded.filter((tab, index) => index !== 1).every(tab => tab.opacity === '0'));
+  await page.mouse.move(600, 200);
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-page="browse"] .nav-label')).opacity === '0');
+  await page.evaluate(() => Promise.all(document.querySelector('[data-page="browse"] .nav-label').getAnimations().map(animation => animation.finished)));
+  const collapsed = await page.locator('.top-navigation .navbtn').evaluateAll(tabs => tabs.map(tab => ({
+    x: tab.getBoundingClientRect().x, width: tab.getBoundingClientRect().width,
+  })));
+  assert.ok(collapsed.every((tab, index) => Math.abs(tab.x - initial[index].x) < 1 && Math.abs(tab.width - initial[index].width) < 1));
+  await page.locator('.top-navigation [data-page="flags"]').focus();
+  await page.keyboard.press('Tab');
+  assert.equal(await page.locator('.top-navigation [data-page="browse"]').evaluate(button => document.activeElement === button), true);
+  assert.equal(await page.locator('[data-page="browse"] .nav-label').evaluate(label => getComputedStyle(label).opacity), '1');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  assert.equal(await page.locator('[data-page="browse"] .nav-label').evaluate(label => getComputedStyle(label).transitionProperty), 'opacity');
+  assert.equal(await page.locator('.titlebrand .version').textContent(), 'v2.1');
+  assert.equal(await page.locator('.header-links [data-action="discord"]').count(), 1);
+  assert.equal(await page.locator('.header-links [data-page="credits"]').count(), 1);
+});
+
+test('Discord and Credits stay icon-only on hover without a Discord background', async page => {
+  for (const selector of ['.header-links [data-action="discord"]', '.header-links [data-page="credits"]']) {
+    const button = page.locator(selector);
+    const read = () => button.evaluate(element => {
+      const style = getComputedStyle(element);
+      return { text: element.textContent.trim(), width: element.getBoundingClientRect().width,
+        background: style.backgroundColor, shadow: style.boxShadow, border: style.borderTopWidth,
+        label: element.getAttribute('aria-label'), title: element.getAttribute('title'), icons: element.querySelectorAll('svg').length };
+    });
+    await page.mouse.move(600, 200);
+    const initial = await read();
+    assert.equal(initial.text, '');
+    assert.equal(initial.icons, 1);
+    assert.ok(initial.label);
+    assert.equal(initial.title, null);
+    await button.hover();
+    const hovered = await read();
+    assert.equal(hovered.text, '');
+    assert.equal(hovered.width, initial.width);
+    assert.equal(hovered.background, 'rgba(0, 0, 0, 0)');
+    assert.equal(hovered.shadow, 'none');
+    if (selector.includes('discord')) assert.equal(hovered.border, '0px');
+  }
+});
+
+test('top navigation remains centered when it fits and scrolls within narrow windows', async page => {
+  await page.evaluate(() => { app.settings.motion = false; switchPage('flags'); updateEffects(); });
+  for (const width of [1240, 950, 390, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.mouse.move(10, 700);
+    const result = await page.evaluate(() => {
+      const navigation = document.querySelector('.top-navigation');
+      navigation.scrollLeft = 0;
+      const buttons = [...navigation.querySelectorAll('.navbtn:not([hidden])')];
+      const first = buttons[0].getBoundingClientRect(), last = buttons.at(-1).getBoundingClientRect();
+      return { center: (first.left + last.right) / 2, fits: navigation.scrollWidth <= navigation.clientWidth + 1,
+        width: document.documentElement.scrollWidth, innerWidth: window.innerWidth,
+        overflow: getComputedStyle(navigation).overflowX };
+    });
+    assert.ok(result.width <= result.innerWidth, `page overflow at ${width}px`);
+    if (width >= 390) assert.ok(Math.abs(result.center - width / 2) < 1, `icons are not centered at ${width}px`);
+    else {
+      assert.equal(result.fits, false);
+      assert.equal(result.overflow, 'auto');
+      await page.locator('.top-navigation [data-page="settings"]').click();
+      assert.equal(await page.evaluate(() => app.page), 'settings');
+      await page.locator('.top-navigation [data-page="flags"]').click();
+      assert.equal(await page.evaluate(() => app.page), 'flags');
+    }
+  }
+});
+
+test('wallpaper tint follows menu colors without recreating built-in images and restores original colors when off', async page => {
+  await preview(page);
+  const toggle = page.getByRole('switch', { name: 'Match menu color', exact: true });
+  assert.equal(await toggle.getAttribute('data-preference'), 'wallpaper_tint');
+  assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+  assert.equal(await toggle.evaluate(button => button.closest('.customize-card')?.querySelector('h2')?.textContent), 'Customize');
+  const original = await page.evaluate(async () => {
+    const images = [...document.querySelectorAll('#wallpaper-grid .wallpaper-item img')];
+    await Promise.all(images.map(image => image.decode()));
+    window.tintTest = { images, layer: document.getElementById('wallpaper'), mutations: [] };
+    tintTest.observer = new MutationObserver(records => tintTest.mutations.push(...records));
+    tintTest.observer.observe(document.getElementById('wallpaper-grid'), { childList: true, subtree: true });
+    return { defaults: browserDefaults.wallpaper_tint, current: app.settings.wallpaper_tint,
+      wallpaper: app.settings.wallpaper, background: tintTest.layer.style.backgroundImage,
+      filter: getComputedStyle(tintTest.layer).filter, sources: images.map(image => image.src),
+      filters: images.map(image => getComputedStyle(image).filter) };
+  });
+  assert.equal(original.defaults, true);
+  assert.equal(original.current, true);
+  assert.equal(original.wallpaper, 'builtin-grid');
+  assert.equal(original.filter, 'none');
+  assert.equal(original.sources.length, 5);
+  assert.ok(original.filters.every(filter => filter === 'none'));
+  const thumbnail = page.locator('[data-wallpaper="builtin-nebula"] img');
+  const originalPixels = await imagePixels(page, thumbnail);
+  await page.locator('#theme-select').selectOption('ocean');
+  await page.evaluate(() => preferenceQueue);
+  const oceanFilter = await page.locator('#wallpaper').evaluate(layer => getComputedStyle(layer).filter);
+  assert.notEqual(oceanFilter, 'none');
+  assert.ok(await page.locator('#wallpaper-grid img').evaluateAll((images, filter) => images.every(image => getComputedStyle(image).filter === filter), oceanFilter));
+  assert.equal((await imagePixels(page, thumbnail)).equals(originalPixels), false, 'theme changes recolor the rendered thumbnail');
+  const colors = new Set([oceanFilter]);
+  for (const color of ['#12ab34', '#e43b45']) {
+    await page.locator('#custom-color-hex').fill(color);
+    await page.locator('#custom-color-hex').press('Tab');
+    await page.evaluate(() => preferenceQueue);
+    const filter = await page.locator('#wallpaper').evaluate(layer => getComputedStyle(layer).filter);
+    assert.notEqual(filter, 'none');
+    assert.equal(await page.evaluate(() => app.settings.custom_color), color);
+    assert.ok(await page.locator('#wallpaper-grid img').evaluateAll((images, expected) => images.every(image => getComputedStyle(image).filter === expected), filter));
+    colors.add(filter);
+  }
+  assert.equal(colors.size, 3);
+  await toggle.click();
+  await page.evaluate(() => preferenceQueue);
+  assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+  assert.equal(await page.locator('#wallpaper').evaluate(layer => getComputedStyle(layer).filter), 'none');
+  assert.equal((await imagePixels(page, thumbnail)).equals(originalPixels), true, 'switching tint off restores the original rendered colors');
+  await page.locator('#theme-select').selectOption('forest');
+  await page.evaluate(async () => {
+    await preferenceQueue;
+    for (let index = 0; index < 20; index++) { await poll(true); await loadWallpapers(); }
+  });
+  const unchanged = await page.evaluate(() => ({
+    sameImages: tintTest.images.every((image, index) => image === document.querySelectorAll('#wallpaper-grid img')[index]),
+    sameLayer: tintTest.layer === document.getElementById('wallpaper'), mutations: tintTest.mutations.length,
+    background: tintTest.layer.style.backgroundImage, sources: tintTest.images.map(image => image.src),
+    filters: tintTest.images.map(image => getComputedStyle(image).filter),
+    persisted: JSON.parse(localStorage.getItem(BROWSER_PREFS_KEY)).wallpaper_tint,
+  }));
+  assert.equal(unchanged.sameImages, true);
+  assert.equal(unchanged.sameLayer, true);
+  assert.equal(unchanged.mutations, 0, 'color changes and unchanged polls preserve the wallpaper gallery DOM');
+  assert.equal(unchanged.background, original.background);
+  assert.deepEqual(unchanged.sources, original.sources);
+  assert.ok(unchanged.filters.every(filter => filter === 'none'));
+  assert.equal(unchanged.persisted, false);
+  await page.reload();
+  await page.waitForFunction(() => app.ready);
+  await page.evaluate(async () => { switchPage('settings'); await loadWallpapers(); });
+  assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+  assert.equal(await page.locator('#wallpaper').evaluate(layer => getComputedStyle(layer).filter), 'none');
+  await toggle.click();
+  await page.evaluate(() => preferenceQueue);
+  assert.notEqual(await page.locator('#wallpaper').evaluate(layer => getComputedStyle(layer).filter), 'none');
+  await page.reload();
+  await page.waitForFunction(() => app.ready);
+  await page.evaluate(async () => { switchPage('settings'); await loadWallpapers(); });
+  assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+  assert.notEqual(await page.locator('#wallpaper').evaluate(layer => getComputedStyle(layer).filter), 'none');
+});
+
+test('wallpaper tint never recolors uploaded photos or their thumbnails', async page => {
+  await preview(page);
+  await page.evaluate(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 80;
+    canvas.height = 45;
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#ce803b';
+    context.fillRect(0, 0, 40, 45);
+    context.fillStyle = '#3868cb';
+    context.fillRect(40, 0, 40, 45);
+    const data = canvas.toDataURL('image/png');
+    const file = new File([await (await fetch(data)).blob()], 'color-photo.png', { type: 'image/png' });
+    await chooseWallpaper(file);
+    window.uploadTest = { image: document.querySelector('.wallpaper-item[data-builtin="false"] img'),
+      source: data, background: document.getElementById('wallpaper').style.backgroundImage };
+  });
+  const upload = page.locator('.wallpaper-item[data-builtin="false"] img');
+  const originalPixels = await imagePixels(page, upload);
+  for (const patch of [{ theme: 'ocean' }, { theme: 'custom', custom_color: '#ef4444' }, { wallpaper_tint: false }, { wallpaper_tint: true }]) {
+    await page.evaluate(patch => savePreferences(patch), patch);
+    const result = await page.evaluate(() => ({
+      layer: getComputedStyle(document.getElementById('wallpaper')).filter,
+      thumbnail: getComputedStyle(uploadTest.image).filter, builtin: document.getElementById('wallpaper').dataset.builtin,
+      backgroundUnchanged: document.getElementById('wallpaper').style.backgroundImage === uploadTest.background,
+      sourceUnchanged: uploadTest.image.src === uploadTest.source,
+      sameImage: document.querySelector('.wallpaper-item[data-builtin="false"] img') === uploadTest.image,
+      builtinFilters: [...document.querySelectorAll('.wallpaper-item[data-builtin="true"] img')].map(image => getComputedStyle(image).filter),
+      tint: app.settings.wallpaper_tint,
+    }));
+    assert.equal(result.layer, 'none');
+    assert.equal(result.thumbnail, 'none');
+    assert.equal(result.builtin, 'false');
+    assert.equal(result.backgroundUnchanged, true);
+    assert.equal(result.sourceUnchanged, true);
+    assert.equal(result.sameImage, true);
+    assert.ok(result.builtinFilters.every(filter => result.tint ? filter !== 'none' : filter === 'none'));
+    assert.equal((await imagePixels(page, upload)).equals(originalPixels), true, 'uploaded photo pixels remain unchanged');
+  }
+  await page.reload();
+  await page.waitForFunction(() => app.ready);
+  await page.evaluate(async () => { switchPage('settings'); await loadWallpapers(); });
+  assert.equal(await page.locator('.wallpaper-item.selected').getAttribute('data-builtin'), 'false');
+  assert.equal(await page.locator('#wallpaper').evaluate(layer => getComputedStyle(layer).filter), 'none');
+  assert.equal(await upload.evaluate(image => getComputedStyle(image).filter), 'none');
+});
+
+test('browser preview creates theme logos only when requested and reuses cached colors', async page => {
+  await preview(page);
+  assert.deepEqual(await page.evaluate(() => Object.keys(window.syntaxLogos)), ['purple']);
+  await page.evaluate(() => savePreferences({ theme: 'ocean' }));
+  await page.waitForFunction(() => document.querySelector('.titlelogo').complete && document.querySelector('.titlelogo').naturalWidth > 0);
+  const first = await page.evaluate(() => ({ source: document.querySelector('.titlelogo').src,
+    key: document.querySelector('.titlelogo').dataset.logoTheme, generated: Object.keys(window.syntaxLogos), size: customLogoCache.size }));
+  assert.equal(first.key, 'ocean');
+  assert.deepEqual(first.generated.sort(), ['ocean', 'purple']);
+  await page.evaluate(async () => {
+    await savePreferences({ theme: 'purple' });
+    await savePreferences({ theme: 'ocean' });
+    for (let index = 0; index < 20; index++) updateEffects();
+  });
+  assert.deepEqual(await page.evaluate(() => ({ source: document.querySelector('.titlelogo').src,
+    key: document.querySelector('.titlelogo').dataset.logoTheme, generated: Object.keys(window.syntaxLogos), size: customLogoCache.size })),
+  { ...first, generated: ['purple', 'ocean'] });
+});
 
 test('Lua VM placement, unlocked External tab and program-only navigation', async page => {
   const result = await page.evaluate(() => {
@@ -317,8 +683,8 @@ test('hidden External tab requires released sequential keys and survives saved p
   await click(page, '[data-page="external"]');
   await page.evaluate(() => preferenceQueue);
   assert.equal(await page.evaluate(() => app.external.enabled), true);
-  await click(page, '[data-action="external-disable"]');
-  await page.evaluate(() => preferenceQueue);
+  assert.equal(await page.locator('[data-action="external-disable"]').count(), 0);
+  await page.evaluate(() => savePreferences({ external_enabled: false }));
   await page.waitForFunction(() => app.page === 'flags');
   assert.equal(await page.evaluate(() => app.external.enabled), false);
   assert.equal(await page.locator('[data-page="external"]').isVisible(), true);
@@ -395,28 +761,50 @@ test('logical unlock letters also work on Dvorak positions', async page => {
   assert.equal(result.attempts.at(-1), 'control|s|y|n|t|a|x|h|a|x|enter');
 });
 
-test('fresh launch omits the unlock key and blocks External navigation, initial page and manual render', async page => {
-  await page.evaluate(() => localStorage.removeItem(BROWSER_PREFS_KEY));
+test('standalone HTML exposes External controls and retains local switch values', async page => {
+  await page.evaluate(() => { localStorage.removeItem(BROWSER_PREFS_KEY); localStorage.removeItem(BROWSER_EXTERNAL_KEY); });
   await page.reload();
   await page.waitForFunction(() => app.ready);
-  assert.equal(await page.locator('[data-page="external"]').isVisible(), false);
-  assert.equal(await page.evaluate(() => Object.hasOwn(browserPrefs(), 'synenter') || Object.hasOwn(app.settings, 'synenter')), false);
+  assert.equal(await page.locator('[data-page="external"]').isVisible(), true);
+  assert.equal(await page.evaluate(() => Object.hasOwn(browserPrefs(), 'synenter')), false);
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem(BROWSER_PREFS_KEY) || '{}').synenter), undefined);
-  await page.evaluate(() => {
-    switchPage('external');
-    if (app.page !== 'flags') throw new Error('Locked switchPage entered External');
-    app.page = 'external';
-    app.external.enabled = true;
+  await click(page, '[data-page="external"]');
+  await page.waitForSelector('[data-external-field="esp.enabled"]');
+  assert.equal(await page.locator('[data-external-tab]').count(), 6);
+  assert.equal(await page.locator('#modal-back').isVisible(), false);
+  assert.equal(await page.locator('#content').textContent().then(text => text.includes('available on Windows')), false);
+  await click(page, '[data-external-field="esp.enabled"]');
+  await page.evaluate(async () => { await flushExternalSettings(); await savePreferences({ stream_proof: true }); });
+  await page.reload();
+  await page.waitForFunction(() => app.ready);
+  await click(page, '[data-page="external"]');
+  await page.waitForSelector('[data-external-field="esp.enabled"]');
+  assert.equal(await page.locator('[data-external-field="esp.enabled"]').getAttribute('aria-checked'), 'false');
+  assert.equal(await page.evaluate(() => app.settings.stream_proof), true);
+  for (const tab of ['combat', 'world', 'players', 'lua', 'explorer']) {
+    await click(page, `[data-external-tab="${tab}"]`);
+    assert.ok(await page.locator('#external-body').isVisible());
+  }
+  await page.evaluate(async () => { await savePreferences({ external_enabled: false }); });
+  assert.equal(await page.evaluate(() => app.external.enabled), false);
+});
+
+test('native bridge still gates External without a saved unlock', async page => {
+  await page.evaluate(async () => {
+    stopExternalView();
+    window.syntaxNative = true;
+    delete uiTest.settings.synenter;
+    delete app.settings.synenter;
+    app.page = 'flags';
     render();
+    await poll(true);
   });
+  assert.equal(await page.locator('[data-page="external"]').isVisible(), false);
+  await page.evaluate(() => switchPage('external'));
+  assert.equal(await page.evaluate(() => app.page), 'flags');
+  await page.evaluate(() => { app.page = 'external'; render(); });
   assert.equal(await page.evaluate(() => app.page), 'flags');
   assert.equal(await page.locator('[data-external-tab],#external-body,#external-idle').count(), 0);
-  await page.addInitScript(() => Object.defineProperty(window, 'syntaxInitialPage', { configurable: true, get: () => 'external', set: () => {} }));
-  await page.reload();
-  await page.waitForFunction(() => app.ready);
-  assert.equal(await page.evaluate(() => app.page), 'flags');
-  assert.equal(await page.locator('[data-page="external"]').isVisible(), false);
-  assert.equal(await page.locator('[data-action="external-toggle"],[data-action="external-enable"]').count(), 0);
 });
 
 test('native unlock notifications preserve the active FFlags editor across stale polls and saves', async page => {
@@ -550,8 +938,8 @@ test('unlocked External enables only on explicit navigation and blocks duplicate
   await page.evaluate(() => poll(true));
   assert.equal(await page.evaluate(() => uiTest.calls.enableRequests), 1);
   await page.evaluate(async () => { await uiTest.releaseEnable(); await preferenceQueue; });
-  assert.equal(await page.locator('[data-action="external-disable"]').count(), 1);
-  assert.equal(await page.locator('[data-action="external-toggle"],[data-action="external-enable"]').count(), 0);
+  assert.equal(await page.locator('[data-external-tab]').count(), 6);
+  assert.equal(await page.locator('[data-action="external-toggle"],[data-action="external-enable"],[data-action="external-disable"]').count(), 0);
 });
 
 if (process.env.SYNTAX_UNLOCK_KEYS) test('production SHA-256 sequence persists only after a successful storage write', async page => {
@@ -825,12 +1213,12 @@ test('running result survives ordinary tab/page navigation without replacing oth
   assert.equal(result.visibleSource, 'task.wait(0.3)\nprint("after navigation")');
 });
 
-test('Disable External through its button cancels a running Lua Worker', async page => {
+test('saving External off cancels a running Lua Worker without a Disable button', async page => {
   await writeSource(page, 'print("started")\nwhile true do task.wait(0.1) end');
   await click(page, '[data-lua-action="execute"]');
   await page.waitForFunction(() => luaModel.current.output.length === 1);
-  await click(page, '[data-action="external-disable"]');
-  await page.evaluate(() => preferenceQueue);
+  assert.equal(await page.locator('[data-action="external-disable"]').count(), 0);
+  await page.evaluate(() => savePreferences({ external_enabled: false }));
   const result = await state(page);
   assert.equal(result.external.enabled, false);
   assert.equal(result.external.running, false);

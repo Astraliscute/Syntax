@@ -17,7 +17,7 @@
     enabled: true, missing: false, duplicate: false,
   }));
   const model = {
-    settings: { rpc: true, motion: true, snow: true, theme: 'purple', tray: true, startup: true, offset_source: 'theo', LockF: true, auto_update: true, external_enabled: false, stream_proof: false, wallpaper: 'builtin-nebula', wallpaper_name: 'Purple Nebula', custom_color: '', menu_opacity: 1, in_game_ui: true },
+    settings: { rpc: true, motion: true, snow: true, theme: 'purple', tray: true, startup: true, offset_source: 'theo', LockF: true, auto_update: true, external_enabled: false, stream_proof: false, wallpaper: 'builtin-grid', wallpaper_name: 'Light Grid', wallpaper_tint: true, custom_color: '', menu_opacity: 1 },
     capabilities: { auto_update: true, external: true }, external: { enabled: false, acknowledged: false, running: false, supported: true, players: 0, path: 'external/settings.json' },
     ackToken: '', ackReady: 0,
     calls: {}, preferenceActive: 0, preferenceMaximum: 0, update: { state: 'current' }, startup: { state: 'checking', message: 'Checking for Updates...', completed: 2, total: 4, update_state: 'pending' },
@@ -114,7 +114,7 @@
       model.ackToken = '';
       return { ok: true, acknowledged: true };
     },
-    save_preferences: async (rpc, motion, snow, theme, tray, startup, LockF, auto_update, external_enabled, stream_proof = false, wallpaper = null, custom_color = '', menu_opacity = 1, in_game_ui = null) => {
+    save_preferences: async (rpc, motion, snow, theme, tray, startup, LockF, auto_update, external_enabled, stream_proof = false, wallpaper = null, custom_color = '', menu_opacity = 1, wallpaper_tint = null) => {
       if (wallpaper !== null) throw new Error('Appearance preferences changed the wallpaper argument');
       if (external_enabled && !model.external.acknowledged) return { ok: false, error: 'External confirmation required' };
       model.preferenceActive++;
@@ -123,9 +123,9 @@
       if (model.settings.external_enabled !== external_enabled) Object.assign(model.external, { enabled: external_enabled, running: external_enabled, state: external_enabled ? 'waiting' : '', players: 0 });
       Object.assign(model.settings, { rpc, motion, snow, theme, tray, startup, LockF, external_enabled, stream_proof, custom_color, menu_opacity });
       if (auto_update !== null && auto_update !== undefined) model.settings.auto_update = auto_update;
-      if (in_game_ui !== null && in_game_ui !== undefined) model.settings.in_game_ui = in_game_ui;
+      if (wallpaper_tint !== null && wallpaper_tint !== undefined) model.settings.wallpaper_tint = wallpaper_tint;
       model.calls.autoUpdatePreference = auto_update;
-      model.calls.inGameUiPreference = in_game_ui;
+      model.calls.wallpaperTintPreference = wallpaper_tint;
       model.preferenceActive--;
       return { ok: true };
     },
@@ -200,8 +200,9 @@
       } });
       try {
         const browser = browserApi();
-        check(!Object.hasOwn(browserDefaults, 'synenter') && !Object.hasOwn(browser.get_state().settings, 'synenter'), 'fresh browser preferences omit the External unlock key');
+        check(!Object.hasOwn(browserDefaults, 'synenter') && browser.get_state().settings.synenter === true && !Object.hasOwn(browserPrefs(), 'synenter'), 'browser preview exposes External without persisting a native unlock');
         check(['tray', 'startup', 'auto_update'].every(key => browserDefaults[key] === true), 'browser desktop preferences default on');
+        check(browserDefaults.wallpaper_tint === true && browser.get_state().settings.wallpaper_tint === true, 'built-in wallpapers match the menu color by default');
         check(!Object.hasOwn(browserDefaults, 'in_game_ui') && !Object.hasOwn(browser.get_state().settings, 'in_game_ui'), 'removed In-Game UI is absent from browser defaults');
         values.set(BROWSER_PREFS_KEY, JSON.stringify({ tray: false, startup: false, auto_update: false, theme: 'ocean' }));
         const migrated = browser.get_state().settings;
@@ -213,14 +214,20 @@
         failedKey = '';
         check(browser.save_preferences(true, true, true, 'ocean', false, false, true, false, false, false, null, '', 1, false).ok, 'browser desktop preferences can be saved');
         check(['tray', 'startup', 'auto_update'].every(key => browser.get_state().settings[key] === false), 'explicit disabled browser preferences survive reload');
+        check(browserApi().get_state().settings.wallpaper_tint === false && JSON.parse(values.get(BROWSER_PREFS_KEY)).wallpaper_tint === false, 'disabled wallpaper tint persists across browser bridge recreation');
         check(!Object.hasOwn(JSON.parse(values.get(BROWSER_PREFS_KEY)), 'in_game_ui'), 'saved browser preferences omit the removed menu');
         check(browser.save_preferences(true, true, true, 'ocean', true, true, true, true, false, false, null, '', 1).ok, 'browser automatic updates can be enabled');
+        check(browser.get_state().settings.wallpaper_tint === false, 'legacy preference calls preserve disabled wallpaper tint');
         check(!Object.hasOwn(browser.get_state().settings, 'in_game_ui'), 'unrelated browser saves keep the menu removed');
         browser.save_preferences(true, false, true, 'ocean', true, true, true, null, false, false, null, '', 1);
         check(['tray', 'startup', 'auto_update'].every(key => browser.get_state().settings[key] === true), 'unrelated browser preferences preserve enabled desktop settings');
         values.set(BROWSER_PREFS_KEY, JSON.stringify({ ...browser.get_state().settings, in_game_ui: true }));
         check(!Object.hasOwn(browserApi().get_state().settings, 'in_game_ui'), 'old saved In-Game UI is discarded');
         check(browser.get_state().settings.external_enabled === false && browser.get_state().settings.theme === 'ocean', 'removed menu migration preserves External and appearance');
+        check(browser.save_preferences(true, true, true, 'ocean', true, true, true, true, false, false, null, '', 1, true).ok && browserApi().get_state().settings.wallpaper_tint === true, 'wallpaper tint can be enabled and retained');
+        check(browser.save_preferences(true, true, true, 'ocean', true, true, true, true, true, true, null, '', 1).ok && browser.get_state().external.enabled && browser.get_state().settings.stream_proof, 'browser preview retains External and Stream Proof switch values');
+        check(browser.set_external_setting('esp.enabled', false).ok && browserApi().get_external_view().data.settings.esp.enabled === false, 'browser preview retains External control values across bridge recreation');
+        check(!browser.set_external_setting('aim.fov', -1).ok, 'browser preview rejects invalid External values');
         values.set(BROWSER_PREFS_KEY, savedPrefs);
         values.set(BROWSER_WALL_KEY, savedGallery);
         failedKey = BROWSER_WALL_KEY;
@@ -249,6 +256,7 @@
     app.revision = app.catalogRevision = app.presetRevision = app.libraryCatalogRevision = -1;
     app.loaded = true;
     app.page = 'flags';
+    delete app.settings.synenter;
     await poll();
     check(!document.getElementById('startup-screen').hidden && document.getElementById('workspace-shell').hidden, 'loading hides the main workspace');
     check(document.getElementById('startup-message').textContent === 'Checking for Updates...', 'loading reports the real check with trailing dots');
@@ -420,10 +428,34 @@
     check(document.querySelector('#theme-select option[value="custom"]')?.textContent === 'Custom', 'custom theme is listed');
     check(document.querySelector('#theme-select option[value="dark"]')?.textContent === 'Dark', 'Dark theme is listed');
     check(['wallpaper-grid', 'custom-color', 'menu-opacity'].every(id => document.getElementById(id)), 'Customize controls are present');
+    const wallpaperTint = document.querySelector('[data-preference="wallpaper_tint"]');
+    check(wallpaperTint?.getAttribute('aria-label') === 'Match menu color' && wallpaperTint.getAttribute('aria-checked') === 'true' && wallpaperTint.closest('.customize-card'), 'Customize exposes Match menu color enabled by default');
     await loadWallpapers();
     check(document.getElementById('menu-opacity-value').textContent === '1.00', 'window opacity defaults to 1.00');
     check([...document.querySelectorAll('#wallpaper-grid .wallpaper-item span')].map(item => item.textContent).join('|') === 'Purple Nebula|Lavender Aurora|Light Grid|Purple Peaks|Soft Bokeh', 'five built-in wallpapers have English names');
-    check(document.querySelector('#wallpaper-grid .selected')?.dataset.wallpaper === 'builtin-nebula', 'Purple Nebula is the default wallpaper');
+    check(document.querySelector('#wallpaper-grid .selected')?.dataset.wallpaper === 'builtin-grid', 'Light Grid is the default wallpaper');
+    const builtinImages = [...document.querySelectorAll('#wallpaper-grid .wallpaper-item[data-builtin="true"] img')];
+    const builtinSources = builtinImages.map(image => image.src);
+    const wallpaperLayer = document.getElementById('wallpaper');
+    const originalBackground = wallpaperLayer.style.backgroundImage;
+    await savePreferences({ theme: 'ocean' });
+    const oceanFilter = getComputedStyle(wallpaperLayer).filter;
+    check(oceanFilter !== 'none' && builtinImages.length === 5 && builtinImages.every(image => getComputedStyle(image).filter === oceanFilter), 'theme changes tint the selected built-in background and all five previews');
+    await savePreferences({ theme: 'custom', custom_color: '#12ab34' });
+    const customFilter = getComputedStyle(wallpaperLayer).filter;
+    check(customFilter !== 'none' && customFilter !== oceanFilter && builtinImages.every(image => getComputedStyle(image).filter === customFilter), 'custom menu colors update built-in wallpaper tint');
+    wallpaperTint.click();
+    await preferenceQueue;
+    check(model.settings.wallpaper_tint === false && model.calls.wallpaperTintPreference === false && wallpaperTint.getAttribute('aria-checked') === 'false', 'Match menu color saves the explicit off preference');
+    check(getComputedStyle(wallpaperLayer).filter === 'none' && builtinImages.every(image => getComputedStyle(image).filter === 'none'), 'turning tint off restores original built-in colors');
+    await savePreferences({ theme: 'forest' });
+    await loadWallpapers();
+    check(!model.settings.wallpaper_tint && getComputedStyle(wallpaperLayer).filter === 'none', 'unrelated appearance saves preserve disabled tint');
+    check(builtinImages.every((image, index) => image === document.querySelectorAll('#wallpaper-grid img')[index] && image.src === builtinSources[index]) && wallpaperLayer.style.backgroundImage === originalBackground, 'theme and tint changes retain wallpaper sources and the same preview images');
+    wallpaperTint.click();
+    await preferenceQueue;
+    check(model.settings.wallpaper_tint && getComputedStyle(wallpaperLayer).filter !== 'none', 'Match menu color can be enabled again');
+    await savePreferences({ theme: 'purple', custom_color: '' });
     check(!document.getElementById('wallpaper-name') && !content.textContent.includes('Current:'), 'Customize omits the current wallpaper caption');
     const appearance = [...document.querySelectorAll('.card')].find(card => card.querySelector('h2')?.textContent === 'Appearance');
     check(appearance.parentElement.classList.contains('settings-column') && Math.abs(appearance.nextElementSibling.getBoundingClientRect().top - appearance.getBoundingClientRect().bottom - 16) < 1, 'cards flow directly below Appearance without a stretched grid row');
@@ -431,9 +463,12 @@
     await loadWallpapers(true);
     check(saved.ok && document.querySelectorAll('#wallpaper-grid .wallpaper-item.selected').length === 1, 'saved wallpaper shows as selected');
     check(document.body.dataset.wallpaper === 'true' && document.getElementById('wallpaper').style.backgroundImage.includes('data:image/png'), 'selected wallpaper is applied behind the interface');
+    const uploadedImage = document.querySelector('.wallpaper-item[data-builtin="false"] img');
+    const uploadedSource = uploadedImage.src;
     await savePreferences({ theme: 'custom', custom_color: '#4d9be0' });
     check(model.settings.theme === 'custom' && model.settings.custom_color === '#4d9be0' && document.body.dataset.custom === 'true', 'custom color persists and activates custom theme');
     check(model.settings.wallpaper === saved.current, 'color changes preserve the selected wallpaper');
+    check(getComputedStyle(wallpaperLayer).filter === 'none' && getComputedStyle(uploadedImage).filter === 'none' && uploadedImage.src === uploadedSource, 'uploaded wallpapers and their previews retain original colors with tint enabled');
     check(getComputedStyle(document.body).getPropertyValue('--bg').trim() !== '#16151a', 'custom color tints the main window palette');
     const wallpaperCalls = model.calls.wallpapers;
     await loadWallpapers();
@@ -608,7 +643,7 @@
     bridge.get_state = (...args) => new Promise(resolve => { releaseEnabledPoll = async () => resolve(await currentGetState(...args)); });
     await finishEnabling();
     await new Promise(resolve => setTimeout(resolve, 0));
-    check(app.external.enabled && document.querySelector('[data-action="external-disable"]')?.textContent.trim() === 'Disable' && !document.querySelector('[data-action="external-enable"]') && !externalNavigation.hidden,
+    check(app.external.enabled && document.querySelector('[data-external-tab]') && !document.querySelector('[data-action="external-disable"],[data-action="external-enable"]') && !externalNavigation.hidden,
       'Yes updates the External page before a slow state poll finishes');
     bridge.get_state = currentGetState;
     await releaseEnabledPoll();
@@ -616,7 +651,7 @@
     bridge.save_preferences = persistPreferences;
     check(model.settings.auto_update && model.settings.external_enabled && model.external.acknowledged, 'Yes persists acceptance and enables External');
     check(!document.querySelector('[data-preference="in_game_ui"]'), 'External enabling does not restore the removed menu');
-    check(document.querySelector('[data-action="external-disable"]')?.textContent.trim() === 'Disable' && !document.querySelector('[data-action="external-enable"]'), 'enabled External page offers Disable instead of Enable External');
+    check(document.querySelector('[data-external-tab]') && !document.querySelector('[data-action="external-disable"],[data-action="external-enable"]'), 'enabled External page exposes feature controls without a Disable button');
     check(!externalNavigation.hidden && externalNavigation.previousElementSibling.dataset.page === 'browse', 'External navigation stays under Browse FFlags after Yes');
     switchPage('external');
     await new Promise(resolve => setTimeout(resolve, 250));
@@ -678,12 +713,11 @@
     check(!document.querySelector('[data-preference="in_game_ui"]') && model.settings.external_enabled, 'External remains available through the program');
     await savePreferences({ auto_update: false });
     switchPage('external');
-    document.querySelector('[data-action="external-disable"]').click();
-    await preferenceQueue;
+    await savePreferences({ external_enabled: false });
     await poll(true);
     check(!model.settings.auto_update && !model.settings.external_enabled, 'both background features can be disabled');
-    check((await bridge.get_state()).settings.external_enabled === false, 'Disable persists External off');
-    check(app.page === 'flags' && content.querySelector('h1')?.textContent === 'FFlags' && !document.querySelector('[data-action="external-enable"],[data-action="external-disable"]'), 'Disable returns to FFlags without adding an enable button');
+    check((await bridge.get_state()).settings.external_enabled === false, 'saving External off persists its preference');
+    check(app.page === 'flags' && content.querySelector('h1')?.textContent === 'FFlags' && !document.querySelector('[data-action="external-enable"],[data-action="external-disable"]'), 'saving External off returns to FFlags without adding an enable button');
     check(externalView === null && model.calls.externalActive === false, 'disabling External stops viewer polling');
     switchPage('flags');
     externalNavigation.click();
@@ -691,9 +725,8 @@
     const savedChallenges = model.calls.beginAck;
     await preferenceQueue;
     check(model.settings.external_enabled && model.calls.beginAck === savedChallenges && !app.modal, 'saved acceptance skips repeated confirmation dialogs');
-    check(document.querySelector('[data-action="external-disable"]'), 're-enabling External restores Disable');
-    document.querySelector('[data-action="external-disable"]').click();
-    await preferenceQueue;
+    check(document.querySelector('[data-external-tab]') && !document.querySelector('[data-action="external-disable"]'), 're-enabling External restores its controls without a Disable button');
+    await savePreferences({ external_enabled: false });
     check(!model.settings.external_enabled && !model.external.enabled, 'disabling External stops its features');
     switchPage('settings');
     check(!document.querySelector('[data-preference="in_game_ui"]'), 'Settings keeps the removed menu absent after External is disabled');
@@ -801,7 +834,7 @@
 
     const themeColors = new Set();
     const logoSources = new Set();
-    check(Object.keys(window.syntaxLogos).length > 7 && themeNames.length === 7, 'extra logo variants are limited to custom colors');
+    check(themeNames.length === 7 && Object.keys(window.syntaxLogoColors).length > 7 && themeNames.every(theme => /^#[a-f0-9]{6}$/i.test(window.syntaxLogoColors[theme])) && Object.keys(window.syntaxLogos).every(theme => themeNames.includes(theme)), 'available logo colors include all themes while generated logos contain only requested built-in palettes');
     for (const theme of ['purple', 'dark', 'midnight', 'ocean', 'forest', 'rose', 'amber']) {
       app.settings.theme = theme;
       updateEffects();

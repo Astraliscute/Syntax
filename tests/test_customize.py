@@ -107,8 +107,8 @@ class CustomizeTests(unittest.TestCase):
         return native
 
     def test_default_customization_matches_rendered_preferences(self):
-        expected = {'theme': 'purple', 'wallpaper': 'builtin-nebula', 'wallpaper_name': 'Purple Nebula',
-            'custom_color': '', 'menu_opacity': 1.0}
+        expected = {'theme': 'purple', 'wallpaper': 'builtin-grid', 'wallpaper_name': 'Light Grid',
+            'wallpaper_tint': True, 'custom_color': '', 'menu_opacity': 1.0}
         self.assertEqual({key: self.app.settings.get(key) for key in expected}, expected)
         self.assertEqual(syntax.THEME_COLORS['purple'], '#b09bc9')
         self.assertFalse(self.app.settings.path.exists())
@@ -129,7 +129,7 @@ class CustomizeTests(unittest.TestCase):
         syntax.atomic_json(self.app.settings.path, saved)
         self.app.settings = syntax.Settings(self.directory)
         preferences = html_preferences(saved)
-        expected = {**saved, 'wallpaper': 'builtin-nebula', 'wallpaper_name': 'Purple Nebula'}
+        expected = {**saved, 'wallpaper': 'builtin-grid', 'wallpaper_name': 'Light Grid'}
         self.assertEqual({key: self.app.settings.get(key) for key in expected}, expected)
         self.assertEqual({key: preferences[key] for key in expected}, expected)
 
@@ -152,6 +152,46 @@ class CustomizeTests(unittest.TestCase):
                 reloaded = syntax.Settings(self.directory)
                 self.assertEqual(reloaded.get('wallpaper'), '')
                 self.assertEqual(reloaded.get('wallpaper_name'), '')
+
+    def test_wallpaper_tint_persists_and_old_positional_calls_preserve_it(self):
+        result = self.app.save_preferences(True, True, wallpaper_tint=False)
+        self.assertTrue(result['ok'], result)
+        self.assertFalse(result['preferences']['wallpaper_tint'])
+        self.assertFalse(syntax.Settings(self.directory).get('wallpaper_tint'))
+        self.assertFalse(html_preferences(self.app.settings.preferences())['wallpaper_tint'])
+        result = self.app.save_preferences(True, True, True, 'purple', True, True, True, True, False, False, None, '', 1)
+        self.assertTrue(result['ok'], result)
+        self.assertFalse(result['preferences']['wallpaper_tint'])
+        self.app.external.configure.assert_not_called()
+        bridge = syntax.UiBridge(self.app)
+        result = bridge.save_preferences(True, True, True, 'purple', True, True, True, True, False, False, None, '', 1, True)
+        self.assertTrue(result['ok'], result)
+        self.assertTrue(result['preferences']['wallpaper_tint'])
+        self.assertTrue(syntax.Settings(self.directory).get('wallpaper_tint'))
+
+    def test_wallpaper_tint_requires_a_boolean_and_invalid_saved_values_use_default(self):
+        self.app.settings.set_many({})
+        before = self.app.settings.path.read_bytes()
+        for value in (0, 1, 'false', [], {}):
+            with self.subTest(value=value):
+                self.assertFalse(self.app.save_preferences(True, True, wallpaper_tint=value)['ok'])
+                with self.assertRaisesRegex(ValueError, 'Invalid wallpaper tint'):
+                    self.app.settings.set('wallpaper_tint', value)
+                self.assertEqual(self.app.settings.path.read_bytes(), before)
+                syntax.atomic_json(self.app.settings.path, {'wallpaper_tint': value, 'wallpaper': 'builtin-nebula'})
+                restored = syntax.Settings(self.directory)
+                self.assertTrue(restored.get('wallpaper_tint'))
+                self.assertEqual(restored.get('wallpaper'), 'builtin-nebula')
+                self.assertTrue(html_preferences({'wallpaper_tint': value})['wallpaper_tint'])
+                self.app.settings.path.write_bytes(before)
+
+    def test_tint_change_preserves_builtin_urls_and_skips_native_integrations(self):
+        before = self.app.list_wallpapers()
+        self.assertTrue(self.app.save_preferences(True, True, wallpaper_tint=False)['ok'])
+        self.assertEqual(self.app.list_wallpapers(), before)
+        self.app.desktop.set_theme.assert_not_called()
+        self.app.external.configure.assert_not_called()
+        self.app.controller.set_LockF.assert_not_called()
 
     def test_wallpaper_uses_settings_directory(self):
         with patch.object(syntax, 'data_directory', side_effect=AssertionError('Global directory used')):
@@ -179,9 +219,9 @@ class CustomizeTests(unittest.TestCase):
         listed = self.app.list_wallpapers()
         self.assertTrue(listed['ok'])
         self.assertEqual([(item['id'], item['name']) for item in listed['suggestions']], list(expected))
-        self.assertEqual(listed['current'], 'builtin-nebula')
-        self.assertEqual(listed['name'], 'Purple Nebula')
-        self.assertEqual([item['id'] for item in listed['suggestions'] if item['selected']], ['builtin-nebula'])
+        self.assertEqual(listed['current'], 'builtin-grid')
+        self.assertEqual(listed['name'], 'Light Grid')
+        self.assertEqual([item['id'] for item in listed['suggestions'] if item['selected']], ['builtin-grid'])
         self.assertTrue(all(item['url'].startswith('data:image/jpeg;base64,') for item in listed['suggestions']))
         for identifier, name in expected:
             with self.subTest(identifier=identifier):
