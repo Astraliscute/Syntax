@@ -583,6 +583,21 @@ test('Browse FFlags shows offsets and exact defaults on its own page', async pag
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
 });
 
+test('automatic local offset recovery appears only in Settings and never exposes a dump notification', async page => {
+  await page.evaluate(() => {
+    app.settings.offset_source = 'theo';
+    app.offsets = { state: 'ready', message: 'Offsets ready', version: 'version-1234567890abcdef', source: 'local', count: 4 };
+    app.dump = { state: 'idle', message: '', count: 0, path: '' };
+    switchPage('settings');
+  });
+  assert.equal(await page.locator('#offset-source').inputValue(), 'theo');
+  assert.equal(await page.locator('#offset-source-detail').textContent(), 'Local dump · Offsets ready · version-1234567890abcdef');
+  assert.equal(await page.locator('#local-offset-actions').isVisible(), false);
+  assert.equal(await page.locator('#dump-status').isVisible(), false);
+  await click(page, '[data-page="browse"]');
+  assert.equal(await page.locator('#catalog-source-label').textContent(), 'Offsets');
+});
+
 test('Un-Inject is left of Apply and reports queued restoration without deleting flags', async page => {
   await page.evaluate(() => {
     uiTest.calls.uninject = 0;

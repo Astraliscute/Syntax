@@ -232,10 +232,12 @@ class OffsetStore:
         self._get = get
         self._detect = detect
         self._lock = threading.RLock()
+        self._dump_lock = threading.Lock()
         self._state_lock = threading.Lock()
         self._cached = {}
         self._at = {}
         self._failures = {}
+        self._dump_failures = {}
         self.cancel = threading.Event()
         self.revision = 0
         self._state = {'state': 'waiting', 'message': 'Detecting Roblox version', 'version': '',
@@ -262,7 +264,7 @@ class OffsetStore:
             self._status(state='unavailable', message=str(error), version='', target='', count=0)
             raise
         if self.snapshot()['version'] != identity['version']:
-            self._status(state='resolving', message='Resolving Roblox offsets', count=0)
+            self._status(state='resolving', message='Resolving Roblox offsets', source=self.source, count=0)
         self._status(version=identity['version'], target=identity.get('target', 'running'))
         return identity
 
@@ -272,6 +274,7 @@ class OffsetStore:
             self._cached.clear()
             self._at.clear()
             self._failures.clear()
+            self._dump_failures.clear()
             self._temporary.cleanup()
             self._status(state='closed', message='Application is closing', count=0)
 
@@ -284,7 +287,72 @@ class OffsetStore:
                 self.revision += 1
                 self._status(state='resolving', message='Resolving Roblox offsets', source=source, count=0)
 
-    def document(self, identity=None, force=False):
+    def _read_dump(self, identity):
+        if 'timestamp' in identity and 'image_size' in identity:
+            key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:24]
+            path = self.directory / (key + '.json')
+        else:
+            path = self.directory / 'latest.json'
+        document = validate_offsets(config_json(read_limited(path, DOWNLOAD_MAX_BYTES)))
+        if document['source'] != 'local' or document['version'] != identity['version'].lower() or ('timestamp' in identity and not matches_identity(document, identity)):
+            raise ValueError('Dump this Roblox version')
+        return document
+
+    def _fallback(self, identity, error, force=False, process_id=None):
+        with self._dump_lock:
+            return self._fallback_locked(identity, error, force, process_id)
+
+    def _fallback_locked(self, identity, error, force=False, process_id=None):
+        targets = running_roblox_paths()
+        versions = {roblox_version_from_path(target['path']) for target in targets}
+        if not targets or versions != {identity['version'].lower()}:
+            raise error
+        process_id = identity.get('pid') if process_id is None else process_id
+        target = next((target for target in targets if target['pid'] == process_id), targets[0])
+        if process_id and target['pid'] != process_id:
+            raise ValueError('Roblox version changed')
+        key = (target['pid'], identity['version'].lower(), identity.get('timestamp'), identity.get('image_size'))
+        failure = self._dump_failures.get(key)
+        if not force and failure and time.monotonic() - failure[0] < 30:
+            self._status(state='unavailable', message=str(failure[1]), count=0)
+            raise failure[1]
+        process = None
+        try:
+            if self.cancel.is_set():
+                raise RuntimeError('Dump cancelled')
+            self._status(state='resolving', message='Resolving Roblox offsets', count=0)
+            process = AdvancedInjector(target['pid'], lambda message: None, read_only=True)
+            if process.identity.get('version') != identity['version'].lower() or ('timestamp' in identity and process.identity != identity):
+                raise ValueError('Roblox version changed')
+            fresh = False
+            try:
+                document = self._read_dump(process.identity)
+            except (OSError, ValueError):
+                hints = self._cached.get(identity['version'].lower(), {}).get('layout', {})
+                document = EDumper(process, self.cancel).dump(hints)
+                fresh = True
+            document = validate_offsets(document)
+            if document['source'] != 'local' or not matches_identity(document, process.identity):
+                raise ValueError('Offsets mismatch')
+            if self.cancel.is_set():
+                raise RuntimeError('Dump cancelled')
+            current = running_roblox_paths()
+            if not process.alive() or {roblox_version_from_path(item['path']) for item in current} != versions or not any(item['pid'] == target['pid'] for item in current):
+                raise ValueError('Roblox version changed')
+            if fresh:
+                self.save_dump(document)
+            self._dump_failures.pop(key, None)
+            self._status(state='ready', message='Offsets ready', source='local', count=len(document['flags']))
+            return document
+        except (OSError, ValueError, RuntimeError) as failure:
+            self._dump_failures[key] = (time.monotonic(), failure)
+            self._status(state='unavailable', message=str(failure), count=0)
+            raise
+        finally:
+            if process is not None:
+                process.close()
+
+    def document(self, identity=None, force=False, process_id=None):
         if self.cancel.is_set():
             raise RuntimeError('Download cancelled')
         identity = self.target_identity() if identity is None else identity
@@ -299,18 +367,14 @@ class OffsetStore:
                 raise RuntimeError('Download cancelled')
             source = self.source
             if source == 'local':
-                if 'timestamp' in identity and 'image_size' in identity:
-                    key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:24]
-                    path = self.directory / (key + '.json')
-                else:
-                    path = self.directory / 'latest.json'
-                if not path.exists() or path.stat().st_size > DOWNLOAD_MAX_BYTES:
+                try:
+                    document = self._read_dump(identity)
+                except OSError as error:
                     self._status(state='unavailable', message='Dump offsets first', count=0)
-                    raise ValueError('Dump offsets first')
-                document = validate_offsets(config_json(read_limited(path, DOWNLOAD_MAX_BYTES)))
-                if document['source'] != 'local' or document['version'] != version or ('timestamp' in identity and not matches_identity(document, identity)):
-                    self._status(state='unavailable', message='Dump this Roblox version', count=0)
-                    raise ValueError('Dump this Roblox version')
+                    raise ValueError('Dump offsets first') from error
+                except ValueError as error:
+                    self._status(state='unavailable', message=str(error), count=0)
+                    raise
                 self._status(state='ready', message='Offsets ready', source=source, count=len(document['flags']))
                 return document
             key = version
@@ -322,7 +386,7 @@ class OffsetStore:
             failure = self._failures.get(key)
             if not force and failure and time.monotonic() - failure[0] < 30:
                 self._status(state='unavailable', message=str(failure[1]), source=source, count=0)
-                raise failure[1]
+                return self._fallback(identity, failure[1], process_id=process_id)
             path = self.directory / (key + '.json')
             self._status(state='resolving', message='Resolving Roblox offsets', source=source, count=0)
             try:
@@ -332,13 +396,13 @@ class OffsetStore:
                 self._failures[key] = (time.monotonic(), error)
                 self._status(state='unavailable', message=str(error), count=0)
                 if force:
-                    raise
+                    return self._fallback(identity, error, force=True, process_id=process_id)
                 try:
                     document = validate_offsets(config_json(read_limited(path, DOWNLOAD_MAX_BYTES)))
                 except (OSError, ValueError):
-                    raise error
+                    return self._fallback(identity, error, process_id=process_id)
                 if document['source'] != source or document['version'] != version:
-                    raise error
+                    return self._fallback(identity, error, process_id=process_id)
             if self.cancel.is_set():
                 raise RuntimeError('Download cancelled')
             self._cached[key] = document
@@ -6556,7 +6620,7 @@ if sys.platform == 'win32':
         def fetch_offsets(self, force=False):
             try:
                 if OFFSET_STORE is not None:
-                    document = OFFSET_STORE.document(identity=self.identity, force=force)
+                    document = OFFSET_STORE.document(identity=self.identity, force=force, process_id=self.pid)
                 else:
                     version = self.identity.get('version', '')
                     if not isinstance(version, str) or not re.fullmatch('version-[a-fA-F0-9]{8,64}', version):
@@ -7333,7 +7397,8 @@ class OffsetCatalog:
         try:
             identity = self.store.target_identity() if self.store and hasattr(self.store, 'target_identity') else detect_roblox_version() if self.store is None else None
             version = identity['version'] if identity else self.version
-            if self._names and not force and self.version == version and time.monotonic() - self._at < CACHE_SECONDS and (self.store is None or self._store_revision == self.store.revision):
+            cache_seconds = 30 if getattr(self.store, 'source', None) == 'theo' and self.store.snapshot()['source'] == 'local' else CACHE_SECONDS
+            if self._names and not force and self.version == version and time.monotonic() - self._at < cache_seconds and (self.store is None or self._store_revision == self.store.revision):
                 return
             if self.store:
                 document = self.store.document(identity=identity, force=force) if identity else self.store.document(force=force)
@@ -8760,14 +8825,17 @@ class Api:
             def worker():
                 process = None
                 try:
-                    pids = find_roblox_processes()
-                    if not pids:
-                        raise ValueError('Start Roblox first')
-                    process = AdvancedInjector(pids[0], self.log, read_only=True)
-                    hints = self.offset_store._cached.get(process.identity.get('version', ''), {}).get('layout', {})
-                    dumper = EDumper(process, self._dump_cancel, progress)
-                    document = dumper.dump(hints)
-                    path = self.offset_store.save_dump(document)
+                    with self.offset_store._lock, self.offset_store._dump_lock:
+                        if self._closing or self._dump_cancel.is_set():
+                            raise RuntimeError('Dump cancelled')
+                        pids = find_roblox_processes()
+                        if not pids:
+                            raise ValueError('Start Roblox first')
+                        process = AdvancedInjector(pids[0], self.log, read_only=True)
+                        hints = self.offset_store._cached.get(process.identity.get('version', ''), {}).get('layout', {})
+                        dumper = EDumper(process, self._dump_cancel, progress)
+                        document = dumper.dump(hints)
+                        path = self.offset_store.save_dump(document)
                     with self.lock:
                         self._dump_state = {'state': 'done', 'message': 'Offsets saved', 'count': len(document['flags']), 'path': path}
                     self.log(f"[+] Dumped {len(document['flags'])} offsets: {path}")

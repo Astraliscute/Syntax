@@ -1149,7 +1149,7 @@ function browsePage() {
   return head('Browse FFlags', button('Refresh', 'catalog-refresh', 'refresh')) + `
       <section class="catalog" aria-label="Browse FFlags">
         <div class="catalog-tools"><label class="search">${icon('search')}<input id="catalog-search" type="search" placeholder="Search all FFlags" aria-label="Search all FFlags" value="${esc(app.catalog.query)}"></label>
-          <div class="catalog-caption"><span id="catalog-count">FFlags</span><button class="sourcebutton" id="catalog-source-label" data-action="catalog-source">${esc(app.settings.offset_source)}</button></div>
+          <div class="catalog-caption"><span id="catalog-count">FFlags</span><button class="sourcebutton" id="catalog-source-label" data-action="catalog-source">Offsets</button></div>
           <div class="muted" id="catalog-values-status" role="status"></div>
         </div>
         <div class="catalog-scroll" id="catalog-scroll"><table class="catalog-table" aria-label="FFlag offsets and defaults"><thead><tr><th>FFlag</th><th>Offset</th><th>Default value</th><th aria-label="Add"></th></tr></thead><tbody id="catalog-rows"></tbody></table><button class="btn ghost loadmore hidden" id="catalog-more" data-action="catalog-more">Load more</button></div>
@@ -1898,9 +1898,12 @@ async function refreshCommunity() {
 
 function updateJobs() {
   const offsetSource = document.getElementById('offset-source-detail');
-  if (offsetSource && app.settings.offset_source === 'theo') {
-    const label = [app.offsets.message, app.offsets.version].filter(Boolean).join(' · ');
-    offsetSource.textContent = label || 'Your Roblox version is detected automatically. Matching offsets load from theo.';
+  if (offsetSource) {
+    const local = app.offsets.source === 'local' || app.settings.offset_source === 'local';
+    const label = [local ? 'Local dump' : 'theo', app.offsets.message, app.offsets.version].filter(Boolean).join(' · ');
+    if (offsetSource.textContent !== label) offsetSource.textContent = label;
+    const select = document.getElementById('offset-source');
+    if (select && select !== document.activeElement) select.value = app.settings.offset_source;
   }
   const dump = document.getElementById('dump-status');
   if (dump) {
@@ -2843,7 +2846,7 @@ document.addEventListener('change', async event => {
     const local = app.settings.offset_source === 'local';
     document.getElementById('local-offset-actions').hidden = !local;
     document.getElementById('dump-status').hidden = !local;
-    document.getElementById('offset-source-detail').textContent = local ? 'Use offsets from your local dump.' : 'Your Roblox version is detected automatically. Matching offsets load from theo.';
+    updateJobs();
     return;
   }
   if (element.dataset.value) {
