@@ -394,7 +394,7 @@
     #wallpaper { position: fixed; inset: 0; z-index: 0; background: var(--bg); background-size: cover; background-position: center; background-repeat: no-repeat; pointer-events: none; contain: strict; transform: translate3d(0, 0, 0); backface-visibility: hidden; }
     #wallpaper::before { content: ""; position: absolute; inset: 0; background-image: linear-gradient(color-mix(in srgb, var(--accent) 14%, transparent) 1px, transparent 1px), linear-gradient(90deg, color-mix(in srgb, var(--accent) 14%, transparent) 1px, transparent 1px); background-size: 28px 28px; mask-image: radial-gradient(ellipse at center, #000 5%, transparent 86%); opacity: .9; }
     #wallpaper::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, color-mix(in srgb, var(--bg) 14%, transparent), color-mix(in srgb, var(--bg) 30%, transparent)); }
-    #wallpaper[data-builtin="true"] { filter: none; background-image: url("syntax-wallpaper.svg"); }
+    #wallpaper[data-builtin="true"] { filter: none; background-image: none; }
     body[data-wallpaper="true"] #wallpaper::before { display: none; }
     body[data-wallpaper="true"] #wallpaper-mark { display: none; }
     #wallpaper-mark { position: fixed; inset: 0; z-index: 1; display: grid; place-items: center; pointer-events: none; }

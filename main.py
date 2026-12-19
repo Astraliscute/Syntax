@@ -10007,7 +10007,7 @@ def main(initial_page='flags', directory=None):
         raise SystemExit(1)
 ROOT = Path(__file__).resolve().parent
 SOURCES = ('main.py',)
-ASSETS = ('ui.html', 'syntax.ico', 'syntax-wallpaper.svg', 'configs', 'external-assets', 'lua-vm')
+ASSETS = ('ui.html', 'syntax.ico', 'configs', 'external-assets', 'lua-vm')
 
 def wine_path(path):
     return subprocess.check_output(['winepath', '-w', str(path)], text=True, stderr=subprocess.DEVNULL, timeout=30).strip()
