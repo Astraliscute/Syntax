@@ -126,7 +126,7 @@ class OffsetLifecycleTests(unittest.TestCase):
     def test_detected_version_uses_only_the_documented_version_url(self):
         document = self.store.document()
         self.assertEqual(document['version'], VERSION)
-        self.assertEqual(self.get.call_args.args[0], 'https://offsets.imtheo.lol/' + VERSION + '/fflags.hpp')
+        self.assertEqual(self.get.call_args.args[0], syntax.THEO_URL)
         self.assertEqual(self.store.snapshot(), {'state': 'ready', 'message': 'Offsets ready',
             'version': VERSION, 'target': 'installed', 'source': 'theo', 'temporary': True, 'count': 1})
         self.assertFalse((self.directory / 'offsets').exists())
@@ -182,7 +182,7 @@ class OffsetLifecycleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Offsets unavailable for Roblox ' + VERSION):
             self.store.document()
         self.get.assert_called_once()
-        self.assertNotEqual(self.get.call_args.args[0], syntax.THEO_URL)
+        self.assertEqual(self.get.call_args.args[0], syntax.THEO_URL)
 
     def test_same_session_disk_cache_is_revalidated(self):
         self.store.document()

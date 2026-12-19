@@ -41,7 +41,13 @@ def application_build_id():
     return digest.hexdigest()
 
 APP_BUILD_ID = application_build_id()
-THEO_URL = 'https://offsets.imtheo.lol/fflags.hpp'
+THEO_URL = 'https://vacapi.blockyai.codes/fflags.hpp'
+def normalize_offset_url(value):
+    value = str(value).strip()
+    parsed = urlparse(value)
+    if len(value) > 2048 or parsed.scheme not in ('http', 'https') or not parsed.netloc or parsed.username or parsed.password:
+        raise ValueError('Invalid offsets URL')
+    return value
 REPOSITORY = 'Astraliscute/Syntax'
 RAW_ROOT = f'https://raw.githubusercontent.com/{REPOSITORY}'
 DOWNLOAD_MAX_BYTES = 4 * 1024 * 1024
@@ -219,16 +225,38 @@ def download_version_offsets(url, version, parse, get=None, cancel=None):
         raise
     if cancel and cancel.is_set():
         raise RuntimeError('Download cancelled')
-    if document['version'] != version or document.get('source') != 'theo':
-        raise ValueError('Offsets unavailable for Roblox ' + version)
+    if document.get('source') != 'theo':
+        raise ValueError('VAC offsets unavailable for Roblox ' + version + '; update Roblox and try again')
+    if document['version'] != version:
+        raise ValueError('Roblox needs to be updated: VAC offsets are for ' + document['version'] + '; Offsets unavailable for Roblox ' + version)
+    return document
+
+def download_current_offsets(url, version, parse, get=None, cancel=None):
+    """Download a single current-build offsets file and verify its build."""
+    if not isinstance(version, str) or not ROBLOX_VERSION_RE.fullmatch(version):
+        raise ValueError('Roblox version unavailable')
+    version = version.lower()
+    try:
+        document = parse(download(url, get, cancel).decode('utf-8-sig'))
+    except requests.HTTPError as error:
+        if error.response is not None and error.response.status_code in (404, 410):
+            raise ValueError('Offsets unavailable for Roblox ' + version) from error
+        raise
+    if cancel and cancel.is_set():
+        raise RuntimeError('Download cancelled')
+    if document.get('source') != 'theo':
+        raise ValueError('VAC offsets unavailable for Roblox ' + version + '; update Roblox and try again')
+    if document['version'] != version:
+        raise ValueError('Roblox needs to be updated: VAC offsets are for ' + document['version'] + '; Offsets unavailable for Roblox ' + version)
     return document
 
 class OffsetStore:
 
-    def __init__(self, directory, source='theo', get=None, detect=None):
+    def __init__(self, directory, source='theo', get=None, detect=None, url=None):
         self._temporary = tempfile.TemporaryDirectory(prefix='syntax-offsets-')
         self.directory = Path(self._temporary.name) / 'offsets'
         self.source = source
+        self.url = normalize_offset_url(url or THEO_URL)
         self._get = get
         self._detect = detect
         self._lock = threading.RLock()
@@ -389,8 +417,9 @@ class OffsetStore:
                 return self._fallback(identity, failure[1], process_id=process_id)
             path = self.directory / (key + '.json')
             self._status(state='resolving', message='Resolving Roblox offsets', source=source, count=0)
+
             try:
-                document = download_version_offsets(THEO_URL, version, parse_theo, self._get, self.cancel)
+                document = download_current_offsets(self.url, version, parse_theo, self._get, self.cancel)
                 atomic_json(path, document)
             except (requests.RequestException, ValueError, OSError) as error:
                 self._failures[key] = (time.monotonic(), error)
@@ -411,6 +440,17 @@ class OffsetStore:
             self._status(state='ready', message='Offsets ready', source=source, count=len(document['flags']))
             self.revision += 1
             return copy.deepcopy(document)
+
+    def set_url(self, url):
+        url = normalize_offset_url(url)
+        with self._lock:
+            if url != self.url:
+                self.url = url
+                self._cached.clear()
+                self._at.clear()
+                self._failures.clear()
+                self.revision += 1
+                self._status(state='resolving', message='Resolving Roblox offsets', source=self.source, count=0)
 
     def save_dump(self, document):
         validate_offsets(document)
@@ -824,8 +864,8 @@ def normalize_documents(documents, byte_limit):
         content = document.get('content')
         if not isinstance(name, str) or not name or len(name) > 255:
             raise ValueError('Invalid JSON filename')
-        if '/' in name or '\\' in name or not name.lower().endswith('.json'):
-            raise ValueError('JSON files required')
+        if '/' in name or '\\' in name or not name.lower().endswith(('.json', '.txt')):
+            raise ValueError('JSON or TXT files required')
         if not isinstance(content, str):
             raise ValueError('Invalid JSON content')
         size = len(content.encode('utf-8'))
@@ -1085,7 +1125,7 @@ EXTERNAL_SOURCES = (
     ('Roblox External C#', 'Window-relative projection'), ('robloxExternal', 'ESP and movement patterns'),
     ('TouchInterest', 'Inspection only; requires Luau'),
 )
-EXTERNAL_OFFSET_URL = 'https://offsets.imtheo.lol/offsets.hpp'
+EXTERNAL_OFFSET_URL = 'https://vacapi.blockyai.codes/offsets.hpp'
 EXTERNAL_PROFILE_FIELDS = {
     'Instance': ('Name', 'NameContainer', 'Parent', 'ClassDescriptor', 'ClassName', 'ChildrenStart', 'ChildrenEnd'),
     'FakeDataModel': ('Pointer', 'RealDataModel'),
@@ -2161,7 +2201,7 @@ def rgba(color):
 EXTERNAL_REQUIRED = {
     'Instance': ('Name', 'ClassDescriptor', 'ClassName', 'Parent', 'ChildrenStart', 'ChildrenEnd'),
     'FakeDataModel': ('Pointer', 'RealDataModel'), 'VisualEngine': ('Pointer', 'ViewMatrix'),
-    'DataModel': ('Workspace',), 'Player': ('LocalPlayer', 'ModelInstance', 'Team'),
+    'DataModel': ('Workspace',), 'Player': ('LocalPlayer', 'ModelInstance'),
     'Humanoid': ('Health', 'MaxHealth'), 'BasePart': ('Primitive',),
     'Primitive': ('Position', 'Rotation', 'Size'), 'Camera': ('Position', 'Rotation'),
     'Workspace': ('CurrentCamera',),
@@ -2240,6 +2280,10 @@ def parse_external_profile(content):
                     raise ValueError('Conflicting external offsets')
                 values[field] = value
         offsets[group] = values
+    external_markers = ('Health', 'Position', 'Rotation', 'FieldOfView', 'Primitive', 'ModelInstance')
+    if ("Leito's Offsets" in content and re.search(r'namespace\s+Offsets\s*\{', content)
+            and not any(re.search(r'\b' + marker + r'\b\s*=', content) for marker in external_markers)):
+        raise ValueError("Leito Offsets.hpp does not include Syntax external fields (camera, humanoid, and primitive offsets)")
     return validate_external_profile({'schema': 1, 'version': versions.pop(), 'source': 'theo', 'offsets': offsets})
 
 class ExternalProfileStore:
@@ -2276,7 +2320,7 @@ class ExternalProfileStore:
 
     def _download(self, version, pending):
         try:
-            document = download_version_offsets(EXTERNAL_OFFSET_URL, version,
+            document = download_current_offsets(EXTERNAL_OFFSET_URL, version,
                 parse_external_profile, self.get, self.cancel)
             with self.lock:
                 if self.cancel.is_set():
@@ -6359,7 +6403,7 @@ if sys.platform == 'win32':
     import pymem.process
     PREFIX_SET = ['FFlag', 'DFFlag', 'FInt', 'DFInt', 'FFloat', 'DFFloat', 'FString', 'DFString', 'FLog', 'DFLog']
     _PREFIX_ORDER = sorted(PREFIX_SET, key=len, reverse=True)
-    OFFSETS_URL = 'https://offsets.imtheo.lol/fflags.hpp'
+    OFFSETS_URL = THEO_URL
     OFFSET_LINE_RE = re.compile(b'(?:inline\\s+constexpr\\s+)?uintptr_t\\s+([A-Za-z_][A-Za-z0-9_]{0,127})\\s*=\\s*0x([0-9a-fA-F]{1,8})')
     RVA_MIN = 1048576
     RVA_MAX = 268435456
@@ -6437,7 +6481,7 @@ if sys.platform == 'win32':
         now = time.time()
         if _IMPORT_OFFSETS_CACHE['names'] and _IMPORT_OFFSETS_CACHE.get('version') == identity['version'] and now - _IMPORT_OFFSETS_CACHE['at'] < OFFSETS_CACHE_TTL:
             return set(_IMPORT_OFFSETS_CACHE['names'])
-        document = download_version_offsets(OFFSETS_URL, identity['version'], parse_theo)
+        document = download_current_offsets(OFFSETS_URL, identity['version'], parse_theo)
         names = {clean_flag_name(name) for name in document['flags']}
         _IMPORT_OFFSETS_CACHE['at'] = now
         _IMPORT_OFFSETS_CACHE['names'] = names
@@ -6625,7 +6669,7 @@ if sys.platform == 'win32':
                     version = self.identity.get('version', '')
                     if not isinstance(version, str) or not re.fullmatch('version-[a-fA-F0-9]{8,64}', version):
                         raise ValueError('Roblox version unavailable')
-                    document = download_version_offsets(OFFSETS_URL, version, parse_theo)
+                    document = download_current_offsets(OFFSETS_URL, version, parse_theo)
                 if not matches_identity(document, self.identity):
                     raise ValueError('Offsets mismatch; dump this version')
                 offsets = {}
@@ -6853,6 +6897,10 @@ def normalize_flag(name, value, enabled=True, source='raw'):
         if not math.isfinite(number) or abs(number) > 3.402823466e+38:
             raise ValueError('Invalid number')
     return {'name': prefix + suffix, 'prefix': prefix, 'suffix': suffix, 'value': value, 'type': kind, 'enabled': bool(enabled), 'source': source}
+
+def flag_error_message(name, error):
+    label = str(name).strip() or 'FFlag'
+    return f'{label}: {error}'
 
 def scalar_value(kind, value):
     if kind == 'bool':
@@ -7283,7 +7331,7 @@ class LockFController:
             self._status(state='error', error=str(error))
         finally:
             self._disconnect(restore=True)
-URL = 'https://offsets.imtheo.lol/fflags.hpp'
+URL = THEO_URL
 MAX_BYTES = 4 * 1024 * 1024
 CACHE_SECONDS = 600
 OFFSET_RE = re.compile('uintptr_t\\s+([A-Za-z_][A-Za-z0-9_]{0,159})\\s*=\\s*0x([0-9a-fA-F]{1,16})')
@@ -7404,7 +7452,7 @@ class OffsetCatalog:
                 document = self.store.document(identity=identity, force=force) if identity else self.store.document(force=force)
                 self._store_revision = self.store.revision
             else:
-                document = download_version_offsets(URL, identity['version'], parse_theo, self._get)
+                document = download_current_offsets(URL, identity['version'], parse_theo, self._get)
             offsets = document['flags']
         except (OSError, ValueError, RuntimeError, requests.RequestException):
             if self._names or self.known_names is not None:
@@ -7503,8 +7551,8 @@ def render_html(settings=None, initial_page='flags'):
     html = html.replace("window.syntaxInitialPage = 'flags';", 'window.syntaxInitialPage = ' + json.dumps(initial_page) + ';')
     settings = settings if isinstance(settings, dict) else {}
     theme = settings.get('theme') if settings.get('theme') in (*THEMES, 'custom') else 'purple'
-    preferences = {'theme': theme, 'wallpaper': DEFAULT_WALLPAPER, 'wallpaper_tint': True, 'custom_color': '', 'menu_opacity': 1.0}
-    preferences.update({key: value for key, value in settings.items() if key in ('theme', 'motion', 'snow', 'wallpaper', 'wallpaper_name', 'custom_color', 'menu_opacity')})
+    preferences = {'theme': theme, 'wallpaper': DEFAULT_WALLPAPER, 'wallpaper_tint': True, 'custom_color': '', 'menu_opacity': 1.0, 'potato': False, 'square_corners': False, 'offset_url': THEO_URL}
+    preferences.update({key: value for key, value in settings.items() if key in ('theme', 'motion', 'snow', 'wallpaper', 'wallpaper_name', 'custom_color', 'menu_opacity', 'potato', 'square_corners')})
     if type(settings.get('wallpaper_tint')) is bool:
         preferences['wallpaper_tint'] = settings['wallpaper_tint']
     if settings.get('synenter') is True:
@@ -7554,7 +7602,7 @@ WALLPAPER_MAX_PIXELS = 24000000
 WALLPAPER_SIZE = (2560, 1440)
 WALLPAPER_CACHE_LIMIT = 16 * 1024 * 1024
 WALLPAPER_CACHE_ENTRIES = 32
-PREFERENCE_KEYS = ('rpc', 'motion', 'snow', 'theme', 'tray', 'startup', 'offset_source', 'LockF', 'auto_update', 'external_enabled', 'stream_proof', 'wallpaper', 'wallpaper_name', 'custom_color', 'menu_opacity', 'wallpaper_tint')
+PREFERENCE_KEYS = ('rpc', 'motion', 'snow', 'potato', 'theme', 'tray', 'startup', 'offset_source', 'offset_url', 'LockF', 'auto_update', 'external_enabled', 'stream_proof', 'wallpaper', 'wallpaper_name', 'custom_color', 'menu_opacity', 'wallpaper_tint', 'square_corners')
 SYNENTER_HASH = 'ce69920810de83d0459c669909f1108b0d476c63fc9edb1a9d505573c521959d'
 WALLPAPER_NAME_RE = re.compile(r'[A-Za-z0-9 _-]{1,60}-[a-f0-9]{8}\.png\Z')
 BUILTIN_WALLPAPER_NAMES = (
@@ -7818,6 +7866,117 @@ def parse_flags(content):
         raise ValueError(f'Maximum {MAX_FLAGS} FFlags')
     return ensure_row_ids(rows)
 
+def parse_flags_tolerant(content):
+    """Parse all usable flags and report bad entries without aborting the import."""
+    try:
+        data = json.loads(content, object_pairs_hook=JsonObjectPairs)
+    except RecursionError as error:
+        raise ValueError('JSON nested too deeply') from error
+    if isinstance(data, (dict, list)) and len(data) > MAX_FLAGS:
+        raise ValueError(f'Maximum {MAX_FLAGS} FFlags')
+    candidates = []
+    if isinstance(data, JsonObjectPairs):
+        candidates = [(name, value, True, 'raw', None) for name, value in data]
+    elif isinstance(data, dict):
+        candidates = [(name, value, True, 'raw', None) for name, value in data.items()]
+    elif isinstance(data, list):
+        for index, entry in enumerate(data, 1):
+            if isinstance(entry, JsonObjectPairs):
+                entry = dict(entry)
+            if not isinstance(entry, dict):
+                candidates.append((f'entry {index}', None, True, 'raw', 'Invalid FFlag entry'))
+                continue
+            name = entry.get('name') or str(entry.get('prefix', '')) + str(entry.get('suffix', ''))
+            candidates.append((name, entry.get('value'), entry.get('enabled', True), entry.get('source', 'raw'), entry))
+    else:
+        raise ValueError('FFlag JSON required')
+    rows, errors = [], []
+    for name, value, enabled, source, entry in candidates:
+        try:
+            row = normalize_flag(name, value, enabled, source)
+            if entry:
+                if entry.get('needs_type'):
+                    row.update(type='unknown', needs_type=True, enabled=False)
+                if 'prefix_pending_enabled' in entry:
+                    row['prefix_pending_enabled'] = bool(entry['prefix_pending_enabled'])
+                row['id'] = entry.get('id', '')
+            rows.append(row)
+        except (TypeError, ValueError, OverflowError) as error:
+            label = str(name).strip() or 'unnamed FFlag'
+            errors.append(f'{label}: {error}')
+    if not rows and errors:
+        raise ValueError('No valid FFlags; ' + '; '.join(errors[:8]))
+    return ensure_row_ids(rows), errors
+
+def parse_text_flags(content):
+    if not isinstance(content, str):
+        raise ValueError('Invalid text file')
+    rows = []
+    for line_number, line in enumerate(content.splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith(('#', '//', ';')):
+            continue
+        if '=' in line:
+            name, value = line.split('=', 1)
+        elif ':' in line:
+            name, value = line.split(':', 1)
+        else:
+            raise ValueError(f'Line {line_number}: expected NAME=VALUE')
+        name, value = name.strip(), value.strip()
+        if not name or not NAME_RE.fullmatch(name):
+            raise ValueError(f'Line {line_number}: invalid FFlag name')
+        if value.lower() in ('true', 'false'):
+            parsed = value.lower() == 'true'
+        else:
+            try:
+                parsed = json.loads(value)
+            except (json.JSONDecodeError, ValueError):
+                parsed = value
+        rows.append(normalize_flag(name, parsed))
+        if len(rows) > MAX_FLAGS:
+            raise ValueError(f'Maximum {MAX_FLAGS} FFlags')
+    if not rows:
+        raise ValueError('No FFlags found in the text file')
+    return ensure_row_ids(rows)
+
+def parse_text_flags_tolerant(content):
+    if not isinstance(content, str):
+        raise ValueError('Invalid text file')
+    rows, errors = [], []
+    for line_number, line in enumerate(content.splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith(('#', '//', ';')):
+            continue
+        current_name = ''
+        try:
+            if '=' in line:
+                name, value = line.split('=', 1)
+            elif ':' in line:
+                name, value = line.split(':', 1)
+            else:
+                raise ValueError('expected NAME=VALUE')
+            name, value = name.strip(), value.strip()
+            current_name = name or 'unnamed FFlag'
+            if not name or not NAME_RE.fullmatch(name):
+                raise ValueError('invalid FFlag name')
+            if value.lower() in ('true', 'false'):
+                parsed = value.lower() == 'true'
+            else:
+                try:
+                    parsed = json.loads(value)
+                except (json.JSONDecodeError, ValueError):
+                    parsed = value
+            rows.append(normalize_flag(name, parsed))
+        except (TypeError, ValueError, OverflowError) as error:
+            errors.append(f'{current_name or "line " + str(line_number)}: {error}')
+        if len(rows) >= MAX_FLAGS:
+            break
+    if not rows and errors:
+        raise ValueError('No valid FFlags; ' + '; '.join(errors[:8]))
+    if not rows:
+        raise ValueError('No FFlags found in the text file')
+    return ensure_row_ids(rows), errors
+
 LEGACY_LOCKF_KEY = 'auto_apply'
 
 class Settings:
@@ -7826,7 +7985,7 @@ class Settings:
         self.directory = Path(directory)
         self.path = self.directory / 'status.json'
         self.lock = threading.RLock()
-        self.data = {'version': VERSION, 'f': [], 'rpc': True, 'motion': True, 'snow': True, 'saved_presets': [], 'preset_overrides': {}, 'theme': 'purple', 'tray': True, 'startup': True, 'desktop_defaults': 1, 'offset_source': 'theo', 'LockF': True, 'auto_update': True, 'external_enabled': False, 'stream_proof': False, 'wallpaper': DEFAULT_WALLPAPER, 'wallpaper_name': DEFAULT_WALLPAPER_NAME, 'wallpaper_names': {}, 'wallpaper_tint': True, 'custom_color': '', 'menu_opacity': 1.0}
+        self.data = {'version': VERSION, 'f': [], 'rpc': True, 'motion': True, 'snow': True, 'potato': False, 'saved_presets': [], 'preset_overrides': {}, 'theme': 'purple', 'tray': True, 'startup': True, 'desktop_defaults': 1, 'offset_source': 'theo', 'offset_url': THEO_URL, 'LockF': True, 'auto_update': True, 'external_enabled': False, 'stream_proof': False, 'wallpaper': DEFAULT_WALLPAPER, 'wallpaper_name': DEFAULT_WALLPAPER_NAME, 'wallpaper_names': {}, 'wallpaper_tint': True, 'custom_color': '', 'menu_opacity': 1.0, 'square_corners': False}
         self.load_error = ''
         self._needs_save = True
         if self.path.exists():
@@ -7840,6 +7999,7 @@ class Settings:
                 self.data['rpc'] = bool(raw.get('rpc', True))
                 self.data['motion'] = bool(raw.get('motion', True))
                 self.data['snow'] = bool(raw.get('snow', True))
+                self.data['potato'] = bool(raw.get('potato', False))
                 self.data['LockF'] = bool(raw.get('LockF', raw.get(LEGACY_LOCKF_KEY, True)))
                 self.data['auto_update'] = bool(raw.get('auto_update', True))
                 self.data['external_enabled'] = raw.get('external_enabled') is True
@@ -7848,12 +8008,20 @@ class Settings:
                 self.data['stream_proof'] = raw.get('stream_proof') is True
                 if type(raw.get('wallpaper_tint')) is bool:
                     self.data['wallpaper_tint'] = raw['wallpaper_tint']
+                if type(raw.get('square_corners')) is bool:
+                    self.data['square_corners'] = raw['square_corners']
                 if raw.get('desktop_defaults') == 1:
                     for key in ('tray', 'startup'):
                         self.data[key] = bool(raw.get(key, True))
                 self.data['theme'] = raw.get('theme') if raw.get('theme') in (*THEMES, 'custom') else 'purple'
                 self.data['offset_source'] = raw.get('offset_source') if raw.get('offset_source') in ('theo', 'local') else 'theo'
+                try:
+                    self.data['offset_url'] = normalize_offset_url(raw.get('offset_url', THEO_URL))
+                except ValueError:
+                    self.data['offset_url'] = THEO_URL
                 wallpaper = raw.get('wallpaper', DEFAULT_WALLPAPER)
+                if isinstance(wallpaper, str) and wallpaper.startswith('builtin-') and not builtin_wallpaper(wallpaper):
+                    wallpaper = DEFAULT_WALLPAPER
                 try:
                     self.data['wallpaper'] = wallpaper if builtin_wallpaper(wallpaper) else wallpaper_path(wallpaper_directory(self.directory), wallpaper).name if wallpaper else ''
                 except (OSError, ValueError):
@@ -7923,7 +8091,9 @@ class Settings:
             temporary = self.path.with_suffix('.json.tmp')
             try:
                 with temporary.open('w', encoding='utf-8') as stream:
-                    json.dump(updated, stream, ensure_ascii=False, indent=2, allow_nan=False)
+                    # Keep settings ASCII so default Windows readers do not
+                    # misdecode non-ASCII wallpaper names.
+                    json.dump(updated, stream, ensure_ascii=True, indent=2, allow_nan=False)
                     stream.flush()
                     if stream.tell() > 16 * MAX_IMPORT_BYTES:
                         raise ValueError('Settings file too large')
@@ -7977,7 +8147,7 @@ class Api:
         self.revision = 0
         self.rows = self.settings.get('f')
         self.prefixes = PrefixCatalog(RESOURCES, self.settings.directory)
-        self.offset_store = OffsetStore(self.settings.directory, self.settings.get('offset_source'))
+        self.offset_store = OffsetStore(self.settings.directory, self.settings.get('offset_source'), url=self.settings.get('offset_url'))
         OFFSET_STORE = self.offset_store
         self.repository = RepositoryConfigs(RESOURCES, self.settings.directory)
         self._config_lock = threading.Lock()
@@ -8509,7 +8679,7 @@ class Api:
                 rows.append(row)
                 return self._commit(rows)
         except (ValueError, OSError) as error:
-            return {'ok': False, 'error': error_message(error)}
+            return {'ok': False, 'error': flag_error_message(name, error)}
 
     def edit_flag(self, name, value):
         try:
@@ -8521,7 +8691,7 @@ class Api:
                 row.update(normalize_flag(row['name'], value, row['enabled'], row['source']))
                 return self._commit(rows)
         except (ValueError, OSError) as error:
-            return {'ok': False, 'error': error_message(error)}
+            return {'ok': False, 'error': flag_error_message(name, error)}
 
     def toggle_flag(self, name, enabled):
         try:
@@ -8535,7 +8705,7 @@ class Api:
                 row['enabled'] = bool(enabled)
                 return self._commit(rows)
         except (ValueError, OSError) as error:
-            return {'ok': False, 'error': error_message(error)}
+            return {'ok': False, 'error': flag_error_message(name, error)}
 
     def delete_flag(self, name):
         try:
@@ -8556,9 +8726,13 @@ class Api:
         try:
             if len(content.encode('utf-8')) > MAX_IMPORT_BYTES:
                 raise ValueError('JSON too large')
-            rows = parse_flags(content)
+            rows, skipped = parse_flags_tolerant(content)
             with self.lock:
-                return self._commit(rows)
+                result = self._commit(rows)
+                if skipped:
+                    result['warning'] = 'Skipped: ' + '; '.join(skipped[:8])
+                    result['skipped'] = len(skipped)
+                return result
         except (ValueError, TypeError, OSError) as error:
             return {'ok': False, 'error': error_message(error)}
 
@@ -8568,7 +8742,7 @@ class Api:
             data = copy.deepcopy(self.rows) if records else {row['name']: row['value'] for row in self.rows}
             return {'ok': True, 'content': json.dumps(data, indent=2)}
 
-    def _dialog(self, save=False, multiple=True):
+    def _dialog(self, save=False, multiple=True, allow_text=False):
         window = self._ui_window()
         if window is None:
             return None
@@ -8576,7 +8750,8 @@ class Api:
         if save:
             paths = window.create_file_dialog(webview.FileDialog.SAVE, save_filename='Syntax_Flags.json', file_types=('JSON (*.json)',))
         else:
-            paths = window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=multiple, file_types=('JSON (*.json)',))
+            file_types = ('JSON (*.json)', 'Text (*.txt)') if allow_text else ('JSON (*.json)',)
+            paths = window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=multiple, file_types=file_types)
         if not paths:
             return None
         if save:
@@ -8587,18 +8762,32 @@ class Api:
         try:
             documents = normalize_documents(documents, MAX_IMPORT_BYTES)
             merged = []
+            skipped = []
             for document in documents:
-                merged.extend(parse_flags(document['content']))
+                content = document['content']
+                if document['name'].lower().endswith('.txt'):
+                    try:
+                        rows, errors = parse_flags_tolerant(content)
+                    except ValueError:
+                        rows, errors = parse_text_flags_tolerant(content)
+                else:
+                    rows, errors = parse_flags_tolerant(content)
+                merged.extend(rows)
+                skipped.extend(errors)
                 if len(merged) > MAX_FLAGS:
                     raise ValueError(f'Maximum {MAX_FLAGS} FFlags')
             with self.lock:
-                return self._commit(merged)
+                result = self._commit(merged)
+                if skipped:
+                    result['warning'] = 'Skipped: ' + '; '.join(skipped[:8])
+                    result['skipped'] = len(skipped)
+                return result
         except (OSError, ValueError, TypeError) as error:
             return {'ok': False, 'error': error_message(error)}
 
     def load_flags(self):
         try:
-            paths = self._dialog()
+            paths = self._dialog(allow_text=True)
             if not paths:
                 return {'ok': False, 'cancelled': True}
             documents = []
@@ -8608,7 +8797,7 @@ class Api:
                 content = read_limited(path, MAX_IMPORT_BYTES)
                 total += len(content)
                 if total > MAX_IMPORT_BYTES:
-                    raise ValueError('JSON too large')
+                    raise ValueError('Import files too large')
                 documents.append({'name': path.name, 'content': content.decode('utf-8-sig')})
             return self.import_flag_documents(documents)
         except (OSError, UnicodeError, ValueError) as error:
@@ -8620,6 +8809,8 @@ class Api:
             if not paths:
                 return {'ok': False, 'cancelled': True}
             path = Path(paths[0])
+            if path.suffix.lower() != '.json':
+                raise ValueError('JSON file required for preset import')
             content = read_limited(path, MAX_IMPORT_BYTES).decode('utf-8-sig')
             document = normalize_documents([{'name': path.name, 'content': content}], MAX_IMPORT_BYTES)[0]
             result = self.inspect_flags(document['content'])
@@ -8809,6 +9000,19 @@ class Api:
             self.offset_store.set_source(previous)
             return {'ok': False, 'error': str(error)}
 
+    def set_offset_url(self, url):
+        try:
+            url = normalize_offset_url(url) if str(url).strip() else THEO_URL
+            self.offset_store.set_url(url)
+            self.settings.set('offset_url', url)
+            self.catalog._at = 0
+            self.catalog.known_names = None
+            self.controller.refresh()
+            self.catalog.revision += 1
+            return {'ok': True, 'url': url}
+        except (ValueError, OSError) as error:
+            return {'ok': False, 'error': str(error)}
+
     def dump_offsets(self):
         if sys.platform != 'win32':
             return {'ok': False, 'error': 'Windows required'}
@@ -8876,6 +9080,27 @@ class Api:
         try:
             return {'ok': True, **self.global_settings.delete_value(owner, name)}
         except (OSError, ValueError) as error:
+            return {'ok': False, 'error': error_message(error)}
+
+    def get_fps_cap(self):
+        try:
+            snapshot = self.global_settings.snapshot()
+            item = next((item for item in snapshot.get('items', ())
+                if item['owner'] == 'UserGameSettings' and item['name'] == 'FramerateCap'), None)
+            if item is None:
+                raise ValueError('FramerateCap not found in GlobalSettings')
+            return {'ok': True, 'cap': int(item['value']), 'path': snapshot['path']}
+        except (OSError, ValueError, TypeError) as error:
+            return {'ok': False, 'error': error_message(error)}
+
+    def set_fps_cap(self, value):
+        try:
+            if type(value) not in (int, float) or not math.isfinite(value) or int(value) != value or not 30 <= int(value) <= 1000:
+                raise ValueError('FPS cap must be a whole number from 30 to 1000')
+            cap = int(value)
+            result = self.global_settings.set_value('UserGameSettings', 'FramerateCap', 'int', str(cap), False)
+            return {'ok': True, 'cap': cap, 'path': result['path']}
+        except (OSError, ValueError, TypeError) as error:
             return {'ok': False, 'error': error_message(error)}
 
     def unlock_external(self, sequence):
@@ -9149,7 +9374,7 @@ class Api:
         except (OSError, ValueError, TypeError) as error:
             return {'ok': False, 'error': error_message(error)}
 
-    def save_preferences(self, rpc, motion, snow=True, theme=None, tray=None, startup=None, LockF=None, auto_update=None, external_enabled=None, stream_proof=None, wallpaper=None, custom_color=None, menu_opacity=None, wallpaper_tint=None):
+    def save_preferences(self, rpc, motion, snow=True, theme=None, tray=None, startup=None, LockF=None, auto_update=None, external_enabled=None, stream_proof=None, wallpaper=None, custom_color=None, menu_opacity=None, wallpaper_tint=None, potato=None, square_corners=None):
         try:
             with self.lock:
                 previous = {key: self.settings.get(key) for key in PREFERENCE_KEYS}
@@ -9159,7 +9384,13 @@ class Api:
                     raise ValueError('Invalid External preference')
                 if wallpaper_tint is not None and type(wallpaper_tint) is not bool:
                     raise ValueError('Invalid wallpaper tint')
+                if square_corners is not None and type(square_corners) is not bool:
+                    raise ValueError('Invalid rounded corners preference')
                 values = {'rpc': bool(rpc), 'motion': bool(motion), 'snow': bool(snow)}
+                if potato is not None and type(potato) is not bool:
+                    raise ValueError('Invalid Potato mode preference')
+                if potato is not None:
+                    values['potato'] = potato
                 if LockF is not None:
                     values['LockF'] = bool(LockF)
                 if theme is not None:
@@ -9175,7 +9406,7 @@ class Api:
                     values['menu_opacity'] = normalize_menu_opacity(menu_opacity)
                 if wallpaper is not None and wallpaper != previous['wallpaper']:
                     values.update(self._wallpaper_preferences(wallpaper))
-                for key, value in (('tray', tray), ('startup', startup), ('auto_update', auto_update), ('external_enabled', external_enabled), ('stream_proof', stream_proof), ('wallpaper_tint', wallpaper_tint)):
+                for key, value in (('tray', tray), ('startup', startup), ('auto_update', auto_update), ('external_enabled', external_enabled), ('stream_proof', stream_proof), ('wallpaper_tint', wallpaper_tint), ('square_corners', square_corners)):
                     if value is not None:
                         values[key] = bool(value)
                 for key in values:
@@ -9187,7 +9418,7 @@ class Api:
                         raise ValueError('Windows required')
                     if not self.external.settings.read()['acknowledged']:
                         raise ValueError('External confirmation required')
-                external_only = all(value is None for value in (theme, tray, startup, LockF, auto_update, stream_proof, wallpaper, custom_color, menu_opacity, wallpaper_tint))
+                external_only = all(value is None for value in (theme, tray, startup, LockF, auto_update, stream_proof, wallpaper, custom_color, menu_opacity, wallpaper_tint, potato, square_corners))
                 rollback = []
                 try:
                     if changed.get('tray'):
@@ -9447,7 +9678,7 @@ class Api:
             else:
                 webbrowser.open(path.as_uri())
         else:
-            webbrowser.open('https://offsets.imtheo.lol/fflags.hpp')
+            webbrowser.open(self.offset_store.url)
         return {'ok': True}
 
     def _ui_window(self):
@@ -9476,7 +9707,7 @@ class Api:
 class UiBridge:
 
     def __init__(self, app):
-        names = ('add_catalog_flag', 'add_flag', 'add_prefixes', 'apply_community', 'apply_flags', 'apply_menu_opacity', 'apply_preset', 'begin_external_ack', 'cancel_external_ack', 'confirm_external_ack', 'cancel_dump', 'check_updates', 'clear_flags', 'close_window', 'complete_startup', 'debloat_draft', 'debloat_flags', 'debloat_presets', 'delete_flag', 'delete_global_setting', 'dump_offsets', 'edit_flag', 'export_flags', 'external_command', 'get_catalog', 'get_community', 'get_external_frame', 'get_external_view', 'get_global_settings', 'get_presets', 'get_raw_flags', 'get_state', 'import_flag_documents', 'import_wallpaper', 'inspect_flags', 'install_update', 'list_wallpapers', 'load_flags', 'load_preset_json', 'minimize_window', 'open_catalog_source', 'open_discord', 'open_release', 'refresh_configs', 'save_preferences', 'save_preset', 'select_offset_source', 'select_wallpaper', 'set_external_setting', 'set_flag_type', 'set_global_setting', 'set_raw_flags', 'show_main_window', 'sync_offsets', 'toggle_flag', 'validate_flags')
+        names = ('add_catalog_flag', 'add_flag', 'add_prefixes', 'apply_community', 'apply_flags', 'apply_menu_opacity', 'apply_preset', 'begin_external_ack', 'cancel_external_ack', 'confirm_external_ack', 'cancel_dump', 'check_updates', 'clear_flags', 'close_window', 'complete_startup', 'debloat_draft', 'debloat_flags', 'debloat_presets', 'delete_flag', 'delete_global_setting', 'dump_offsets', 'edit_flag', 'export_flags', 'external_command', 'get_catalog', 'get_community', 'get_external_frame', 'get_external_view', 'get_fps_cap', 'get_global_settings', 'get_presets', 'get_raw_flags', 'get_state', 'import_flag_documents', 'import_wallpaper', 'inspect_flags', 'install_update', 'list_wallpapers', 'load_flags', 'load_preset_json', 'minimize_window', 'open_catalog_source', 'open_discord', 'open_release', 'refresh_configs', 'save_preferences', 'save_preset', 'select_offset_source', 'select_wallpaper', 'set_external_setting', 'set_flag_type', 'set_fps_cap', 'set_global_setting', 'set_offset_url', 'set_raw_flags', 'show_main_window', 'sync_offsets', 'toggle_flag', 'validate_flags')
         names += ('get_lua_runtime', 'load_lua_script', 'save_lua_script', 'lua_external_call', 'unlock_external', 'uninject_flags')
         for name in names:
             method = getattr(app, name)
@@ -9776,7 +10007,7 @@ def main(initial_page='flags', directory=None):
         raise SystemExit(1)
 ROOT = Path(__file__).resolve().parent
 SOURCES = ('main.py',)
-ASSETS = ('ui.html', 'syntax.ico', 'configs', 'external-assets', 'lua-vm')
+ASSETS = ('ui.html', 'syntax.ico', 'syntax-wallpaper.svg', 'configs', 'external-assets', 'lua-vm')
 
 def wine_path(path):
     return subprocess.check_output(['winepath', '-w', str(path)], text=True, stderr=subprocess.DEVNULL, timeout=30).strip()
@@ -9829,7 +10060,13 @@ def build_windows():
         runtime = subprocess.check_output(command + ['-c', 'import sys;print(sys.prefix)'], cwd=stage,
             env=environment, text=True, stderr=subprocess.DEVNULL, timeout=45).strip()
         args = ['-m', 'PyInstaller', '--noconfirm', '--onefile', '--windowed', '--name', Path(EXECUTABLE_NAME).stem, '--collect-all', 'webview', '--collect-all', 'pypresence', '--hidden-import', 'pystray._win32', '--hidden-import', 'PIL.IcoImagePlugin', '--exclude-module', 'numpy', '--exclude-module', 'tkinter', '--exclude-module', 'win32ui', '--hidden-import', 'pymem', '--hidden-import', 'pymem.process', '--icon', target + '/syntax.ico', '--paths', target, '--distpath', target + '/dist', '--workpath', target + '/build', '--specpath', target]
-        args.extend(['--add-binary', runtime + '/msvcp140.dll;.'])
+        runtime_dll = Path(runtime) / 'msvcp140.dll'
+        if not runtime_dll.is_file() and sys.platform == 'win32':
+            system_root = Path(os.environ.get('WINDIR', r'C:\Windows'))
+            candidates = (system_root / 'System32' / 'msvcp140.dll', system_root / 'SysWOW64' / 'msvcp140.dll')
+            runtime_dll = next((candidate for candidate in candidates if candidate.is_file()), runtime_dll)
+        if runtime_dll.is_file():
+            args.extend(['--add-binary', str(runtime_dll) + ';.'])
         for filename in ASSETS:
             args.extend(['--add-data', target + '/' + filename + ';' + (filename if (ROOT / filename).is_dir() else '.')])
         args.append(target + '/main.py')
@@ -10727,9 +10964,8 @@ def run_tests():
                 store = ExternalProfileStore(directory, get=get)
                 profile = store.document(EXTERNAL_FIXTURE_PROFILE['version'])
                 self.assertEqual(profile, validate_external_profile(EXTERNAL_FIXTURE_PROFILE))
-                self.assertEqual(get.call_args.args[0], EXTERNAL_OFFSET_URL.rsplit('/', 1)[0]
-                    + '/' + profile['version'] + '/offsets.hpp')
-                self.assertEqual(EXTERNAL_OFFSET_URL, 'https://offsets.imtheo.lol/offsets.hpp')
+                self.assertEqual(get.call_args.args[0], EXTERNAL_OFFSET_URL)
+                self.assertEqual(EXTERNAL_OFFSET_URL, 'https://vacapi.blockyai.codes/offsets.hpp')
                 self.assertTrue((store.directory / (profile['version'] + '.json')).is_file())
                 self.assertEqual(store.document(profile['version']), profile)
                 self.assertEqual(get.call_count, 1)
@@ -10743,8 +10979,7 @@ def run_tests():
                 profile = store.document(EXTERNAL_FIXTURE_PROFILE['version'])
                 self.assertEqual(profile['version'], EXTERNAL_FIXTURE_PROFILE['version'])
                 get.assert_called_once()
-                self.assertEqual(get.call_args.args[0], EXTERNAL_OFFSET_URL.rsplit('/', 1)[0]
-                    + '/' + profile['version'] + '/offsets.hpp')
+                self.assertEqual(get.call_args.args[0], EXTERNAL_OFFSET_URL)
 
         def test_failed_version_download_never_fetches_latest(self):
             with tempfile.TemporaryDirectory() as directory:
@@ -10752,8 +10987,7 @@ def run_tests():
                 store = ExternalProfileStore(directory, get=get)
                 with self.assertRaises(requests.ConnectionError):
                     store.document(EXTERNAL_FIXTURE_PROFILE['version'])
-                self.assertEqual(get.call_args_list[0].args[0], EXTERNAL_OFFSET_URL.rsplit('/', 1)[0]
-                    + '/' + EXTERNAL_FIXTURE_PROFILE['version'] + '/offsets.hpp')
+                self.assertEqual(get.call_args_list[0].args[0], EXTERNAL_OFFSET_URL)
                 self.assertEqual(get.call_count, 1)
                 self.assertEqual(store.cached, {})
 
@@ -13039,8 +13273,7 @@ def run_tests():
                 store = OffsetStore(directory, get=get)
                 document = store.document({'version': 'version-1234567890ABCDEF'})
                 self.assertEqual(document['version'], 'version-1234567890abcdef')
-                self.assertEqual(get.call_args.args[0], THEO_URL.rsplit('/', 1)[0]
-                    + '/version-1234567890abcdef/fflags.hpp')
+                self.assertEqual(get.call_args.args[0], THEO_URL)
                 get.assert_called_once()
                 self.assertTrue((store.directory / 'version-1234567890abcdef.json').is_file())
 
@@ -13065,7 +13298,7 @@ def run_tests():
                 self.assertEqual(store.document()['flags']['First'], 0x2000)
                 self.assertEqual(store.document({'version': 'version-1234567890abcdef'})['flags']['First'], 0x2000)
                 self.assertEqual(get.call_count, 1)
-                self.assertNotEqual(get.call_args.args[0], THEO_URL)
+                self.assertEqual(get.call_args.args[0], THEO_URL)
 
         def test_versioned_flags_have_a_session_cache(self):
             with tempfile.TemporaryDirectory() as directory:
@@ -13127,7 +13360,7 @@ def run_tests():
                 with self.assertRaisesRegex(ValueError, 'Offsets unavailable'):
                     store.document({'version': 'version-1234567890abcdef'})
                 self.assertEqual(get.call_count, 1)
-                self.assertNotEqual(get.call_args.args[0], THEO_URL)
+                self.assertEqual(get.call_args.args[0], THEO_URL)
 
         def test_missing_version_does_not_use_unrelated_latest_flags(self):
             response = requests.Response()
@@ -13446,8 +13679,7 @@ def run_tests():
                 self.assertEqual(injector.offsets['First'], 0x3000)
                 self.assertEqual(injector.values[0x2000], '20')
                 self.assertEqual(injector.values[0x3000], '50')
-                version_url = THEO_URL.rsplit('/', 1)[0] + '/version-1234567890abcdef/fflags.hpp'
-                self.assertEqual([call.args[0] for call in get.call_args_list], [version_url, version_url, version_url])
+                self.assertEqual([call.args[0] for call in get.call_args_list], [THEO_URL, THEO_URL, THEO_URL])
 
         def test_refresh_restores_previous_values_before_network_failure(self):
             injector = self.apply('{"DFIntFirst":"50"}')

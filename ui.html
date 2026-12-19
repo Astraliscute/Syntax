@@ -28,6 +28,7 @@
       --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
     }
     * { box-sizing: border-box; }
+    .square-corners, .square-corners * , .square-corners *::before, .square-corners *::after { border-radius: 0 !important; }
     html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; border-radius: 8px; }
     body {
       color: var(--text);
@@ -57,7 +58,9 @@
     #desktop { position: relative; z-index: 2; height: 100%; display: flex; flex-direction: column; }
     body.starting { background: #15111b; color: #f5f5f5; border-radius: 12px; }
     body.starting .titlebar, body.starting .update-panel { display: none; }
-    .titlebar { min-height: 64px; flex-shrink: 0; padding: 10px 16px; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 20px; border-bottom: 1px solid var(--line); background: var(--bg); user-select: none; }
+    .titlebar { position: relative; min-height: 52px; flex-shrink: 0; padding: 4px 16px; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 14px; border-bottom: 1px solid var(--line); background: var(--bg); user-select: none; }
+    .titlebar-drag { position: absolute; inset: 0; z-index: 0; }
+    .titlebar > :not(.titlebar-drag) { position: relative; z-index: 1; }
     .titlebrand { height: 36px; justify-self: start; display: flex; align-items: center; gap: 9px; white-space: nowrap; font-size: 15px; font-weight: 600; letter-spacing: -.2px; }
     .titlelogo { width: 26px; height: 26px; object-fit: contain; }
     .version { color: var(--dim); font-size: 10px; margin-left: 3px; }
@@ -80,9 +83,11 @@
     .nav { width: max-content; display: flex; align-items: center; gap: 4px; margin-left: var(--nav-label-space); padding: 4px; }
     .navbtn { height: 36px; display: inline-flex; align-items: center; flex-shrink: 0; padding: 0 9px; border: 1px solid transparent; border-radius: 3px; color: var(--muted); background: transparent; text-align: left; font-size: 11px; white-space: nowrap; transition: background-color 150ms ease, color 150ms ease; }
     .navbtn:focus-visible { outline-offset: 2px; }
-    .navbtn.active { color: var(--text); background: var(--raised); box-shadow: inset 0 -2px var(--accent); }
+    .navbtn.active { color: var(--text); background: var(--raised); box-shadow: none; }
     .navbtn > [data-icon] { width: 16px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
-    .navbtn svg { width: 16px; height: 16px; }
+    .navbtn svg { width: 17px; height: 17px; }
+    .navbtn:focus-visible { outline: none; box-shadow: none; }
+    .nav-label { display: none !important; }
     .nav-label { display: grid; grid-template-columns: 0fr; opacity: 0; transition: grid-template-columns 200ms var(--ease-out), opacity 150ms ease; }
     .nav-label > span { min-width: 0; overflow: hidden; }
     .nav-label-copy { display: flex; align-items: center; gap: 8px; padding-left: 9px; }
@@ -111,7 +116,7 @@
     .dot.warn { background: var(--amber); }
     .dot.bad { background: var(--red); }
     .workspace { min-width: 0; min-height: 0; flex: 1; display: flex; flex-direction: column; }
-    .content { min-height: 0; flex: 1; overflow: auto; padding: 21px 22px; scrollbar-gutter: stable; }
+    .content { min-height: 0; flex: 1; overflow: auto; padding: 21px 22px; scrollbar-gutter: stable; contain: layout paint; }
     .page { max-width: 1440px; margin: 0 auto; animation: enter .12s ease; }
     .pagehead { display: flex; align-items: center; justify-content: space-between; gap: 15px; min-height: 33px; margin-bottom: 17px; }
     .pagetitle { display: flex; align-items: center; gap: 10px; }
@@ -386,16 +391,24 @@
     body[data-theme="amber"] { --bg:#1d1a14; --panel:#27231b; --raised:#383026; --field:#211d16; --accent:#c6b08b; --accent-light:#e7d8bc; --muted:#b3a897; --dim:#968871; --line:#463d30; --text:#ede7dc; }
     body[data-wallpaper="true"] .titlebar, body[data-wallpaper="true"] .connection { background: color-mix(in srgb, var(--bg) 88%, transparent); }
     body[data-wallpaper="true"] .card, body[data-wallpaper="true"] .tablepanel, body[data-wallpaper="true"] .catalog, body[data-wallpaper="true"] .quickbar { background: color-mix(in srgb, var(--panel) 86%, transparent); }
-    #wallpaper { position: fixed; inset: 0; z-index: 0; background-size: cover; background-position: center; pointer-events: none; }
+    #wallpaper { position: fixed; inset: 0; z-index: 0; background: var(--bg); background-size: cover; background-position: center; background-repeat: no-repeat; pointer-events: none; contain: strict; transform: translate3d(0, 0, 0); backface-visibility: hidden; }
+    #wallpaper::before { content: ""; position: absolute; inset: 0; background-image: linear-gradient(color-mix(in srgb, var(--accent) 14%, transparent) 1px, transparent 1px), linear-gradient(90deg, color-mix(in srgb, var(--accent) 14%, transparent) 1px, transparent 1px); background-size: 28px 28px; mask-image: radial-gradient(ellipse at center, #000 5%, transparent 86%); opacity: .9; }
     #wallpaper::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, color-mix(in srgb, var(--bg) 14%, transparent), color-mix(in srgb, var(--bg) 30%, transparent)); }
-    #wallpaper[data-builtin="true"], .wallpaper-item[data-builtin="true"] img { filter: var(--wallpaper-filter, none); }
+    #wallpaper[data-builtin="true"] { filter: none; background-image: url("syntax-wallpaper.svg"); }
+    body[data-wallpaper="true"] #wallpaper::before { display: none; }
+    body[data-wallpaper="true"] #wallpaper-mark { display: none; }
+    #wallpaper-mark { position: fixed; inset: 0; z-index: 1; display: grid; place-items: center; pointer-events: none; }
+    #wallpaper-mark span { display: inline-block; padding: 0 .14em; border-radius: .28em; background: transparent; color: var(--accent-light); font: 650 clamp(68px, 11vw, 142px)/1 var(--mono); letter-spacing: -10px; text-shadow: 0 0 10px var(--accent), 0 0 26px var(--accent), 0 0 58px color-mix(in srgb, var(--accent) 70%, transparent); transform: translateZ(0); }
+    body[data-wallpaper="true"] #wallpaper-mark { display: none; }
     .customize-card { grid-column: 1 / -1; }
     .customize-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 26px; }
     .customize-grid .settingrow { margin-bottom: 14px; }
     .customize-colors { padding-left: 25px; border-left: 1px solid var(--line); }
-    .wallpaper-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(90px, 1fr)); gap: 9px; margin: 10px 0; }
+    .wallpaper-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); grid-auto-flow: dense; gap: 9px; margin: 10px 0; }
     .wallpaper-item { position: relative; padding: 4px; border: 1px solid var(--line); border-radius: 5px; background: var(--field); text-align: left; color: var(--muted); font-size: 10px; }
-    .wallpaper-item img { display: block; width: 100%; height: 58px; object-fit: cover; border-radius: 3px; }
+    .wallpaper-item img, .wallpaper-thumb-grid { display: block; width: 100%; height: 58px; object-fit: cover; border-radius: 3px; }
+    .wallpaper-thumb-grid { display: grid; place-items: center; background-color: var(--bg); background-image: linear-gradient(color-mix(in srgb, var(--accent) 25%, transparent) 1px, transparent 1px), linear-gradient(90deg, color-mix(in srgb, var(--accent) 25%, transparent) 1px, transparent 1px); background-size: 12px 12px; color: var(--accent-light); }
+    .wallpaper-thumb-grid .wallpaper-grid-mark { padding: 3px 7px; border-radius: 9px; background: var(--panel); box-shadow: 0 0 15px color-mix(in srgb, var(--accent) 68%, transparent); font: 600 15px var(--mono); font-style: normal; }
     .wallpaper-item span { display: block; padding: 5px 2px 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .wallpaper-item.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
     .wallpaper-item b { position: absolute; top: 7px; right: 7px; width: 17px; height: 17px; display: grid; place-items: center; border-radius: 50%; background: var(--accent); color: var(--bg); font-size: 10px; }
@@ -441,13 +454,48 @@
       .window-actions { gap: 2px; }
       .connection { padding: 0 16px; }
     }
+    .page-transition { animation: page-slide .38s cubic-bezier(.22,.72,.2,1) both; will-change: transform, opacity; backface-visibility: hidden; }
+    @keyframes page-slide { from { opacity: .72; transform: translate3d(var(--page-shift, 22px), 0, 0); } to { opacity: 1; transform: translate3d(0, 0, 0); } }
+    .titlebar { min-height: 52px; padding-top: 4px; padding-bottom: 4px; }
+    .titlebar-drag { position: absolute; inset: 0; z-index: 0; }
+    .titlebar > :not(.titlebar-drag) { position: relative; z-index: 1; }
+    .top-navigation { --nav-label-space: 0px; width: var(--nav-width); }
+    .nav { margin-left: 0; }
+    .navbtn.active { background: var(--raised); box-shadow: none; }
+    .navbtn:focus-visible { outline: none; box-shadow: none; }
+    .nav-label { display: none !important; }
+    .wallpaper-grid { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); grid-auto-flow: dense; }
+    .settingsgrid svg { display: none !important; }
+    @media (max-width: 1120px) {
+      .titlebar { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); row-gap: 0; padding: 4px 12px; }
+      .top-navigation { grid-column: auto; grid-row: auto; width: var(--nav-width); justify-self: center; margin: 0; }
+      .nav { margin-left: 0; }
+      .header-actions { grid-column: auto; grid-row: auto; }
+    }
+    @media (max-width: 760px) {
+      .titlebar { min-height: 0; grid-template-columns: minmax(0, 1fr) auto; row-gap: 4px; }
+      .top-navigation { grid-column: 1 / -1; grid-row: 2; width: 100%; height: 40px; overflow-x: auto; }
+      .nav { width: max-content; margin: 0 auto; }
+      .header-actions { grid-column: 2; grid-row: 1; }
+    }
+    body.potato, body.potato #desktop { background: var(--bg) !important; }
+    body.potato #wallpaper, body.potato #wallpaper-mark, body.potato #snow { display: none !important; }
+    body.potato .titlebar, body.potato .connection { background: var(--bg) !important; }
+    body.potato .card, body.potato .tablepanel, body.potato .catalog, body.potato .quickbar,
+    body.potato .presetgrid, body.potato .presetcard, body.potato .update-panel,
+    body.potato .btn, body.potato .select, body.potato .search, body.potato .input,
+    body.potato .valueinput, body.potato textarea, body.potato .global-wrap { background: var(--panel) !important; }
+    body.potato .btn.primary { background: var(--accent) !important; }
+    body.potato *, body.potato *::before, body.potato *::after { animation: none !important; transition: none !important; filter: none !important; backdrop-filter: none !important; box-shadow: none !important; text-shadow: none !important; }
   </style>
 </head>
 <body class="starting">
   <div id="wallpaper" aria-hidden="true"></div>
+  <div id="wallpaper-mark" aria-hidden="true"><span>&gt;_</span></div>
   <canvas id="snow" aria-hidden="true"></canvas>
   <div id="desktop" aria-busy="true">
     <header class="titlebar">
+      <div class="titlebar-drag pywebview-drag-region" aria-hidden="true"></div>
       <div class="titlebrand pywebview-drag-region"><img class="titlelogo" src="syntax.ico" alt="">Syntax<span class="version">v2.1</span></div>
       <div class="top-navigation">
         <nav class="nav" aria-label="Main navigation">
@@ -457,9 +505,9 @@
           <button class="navbtn" data-page="presets" aria-label="Saved Presets"><span data-icon="bookmark"></span><span class="nav-label"><span><span class="nav-label-copy">Saved Presets</span></span></span></button>
           <button class="navbtn" data-page="scc" aria-label="Presets"><span data-icon="grid"></span><span class="nav-label"><span><span class="nav-label-copy">Presets</span></span></span></button>
           <button class="navbtn" data-page="community" aria-label="Community FFlags"><span data-icon="community"></span><span class="nav-label"><span><span class="nav-label-copy">Community FFlags</span></span></span></button>
-          <button class="navbtn" data-page="global-settings" aria-label="GlobalSettings"><span data-icon="settings"></span><span class="nav-label"><span><span class="nav-label-copy">GlobalSettings</span></span></span></button>
+          <button class="navbtn" data-page="mods" aria-label="Mods"><span data-icon="hammer"></span><span class="nav-label"><span><span class="nav-label-copy">Mods</span></span></span></button>
           <button class="navbtn" data-page="logs" aria-label="Console"><span data-icon="console"></span><span class="nav-label"><span><span class="nav-label-copy">Console</span></span></span></button>
-          <button class="navbtn" data-page="settings" aria-label="Settings"><span data-icon="settings"></span><span class="nav-label"><span><span class="nav-label-copy">Settings</span></span></span></button>
+          <button class="navbtn" data-page="settings" aria-label="Settings"><span data-icon="toolbox"></span><span class="nav-label"><span><span class="nav-label-copy">Settings</span></span></span></button>
         </nav>
       </div>
       <div class="header-actions">
@@ -508,7 +556,7 @@
   <div class="modalback hidden" id="modal-back" role="presentation">
     <section class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"></section>
   </div>
-  <div class="drop-overlay" id="drop-overlay" aria-hidden="true">Drop FFlag JSON to import</div>
+  <div class="drop-overlay" id="drop-overlay" aria-hidden="true">Drop FFlag JSON or TXT to import</div>
   <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
   <script>
 (() => {
@@ -517,7 +565,7 @@
   class Snowfall {
     constructor(canvas) {
       this.canvas = canvas;
-      this.ctx = canvas.getContext('2d', { alpha: true });
+      this.ctx = canvas.getContext('2d', { alpha: true, desynchronized: true });
       this.footer = document.querySelector('.connection');
       this.enabled = false;
       this.wind = 0;
@@ -557,6 +605,19 @@
       this.canvas.width = this.canvas.height = 1;
     }
 
+    setColor(color) {
+      const match = /^#([a-f\d]{6})$/i.exec(color || '');
+      if (!match) return;
+      const rgb = [0, 2, 4].map(index => parseInt(match[1].slice(index, index + 2), 16));
+      this.colors = this.layers.map((_, index) => `rgba(${rgb.join(',')},${(.22 + (index + .5) * .59 / this.layers.length) * .7})`);
+      if (this.ctx && this.height > 1) {
+        this.gradient = this.ctx.createLinearGradient(0, this.height - 44, 0, this.height);
+        this.gradient.addColorStop(0, `rgba(${rgb.join(',')},.65)`);
+        this.gradient.addColorStop(.5, `rgba(${rgb.join(',')},.48)`);
+        this.gradient.addColorStop(1, `rgba(${rgb.join(',')},.28)`);
+      }
+    }
+
     particle(initial = false, particle = {}) {
       particle.x = Math.random() * this.width;
       particle.y = initial ? Math.random() * this.height : -10 - Math.random() * 40;
@@ -584,12 +645,7 @@
       this.canvas.style.width = this.width + 'px';
       this.canvas.style.height = this.height + 'px';
       this.ctx?.setTransform(this.ratio, 0, 0, this.ratio, 0, 0);
-      if (this.ctx) {
-        this.gradient = this.ctx.createLinearGradient(0, this.height - 44, 0, this.height);
-        this.gradient.addColorStop(0, 'rgba(247,236,255,.651)');
-        this.gradient.addColorStop(.5, 'rgba(224,199,248,.595)');
-        this.gradient.addColorStop(1, 'rgba(154,107,194,.35)');
-      }
+      this.setColor(getComputedStyle(document.body).getPropertyValue('--accent').trim() || '#b09bc9');
       this.banks = new Float32Array(Math.ceil(this.width / 6) + 2);
       this.ground = new Float32Array(this.banks.length);
       for (let i = 0; i < this.banks.length; i++) {
@@ -720,11 +776,7 @@ const BROWSER_CUSTOM_LOGO_COLORS = { custom_red: '#ef4444', custom_orange: '#f97
 const customLogoCache = new Map();
 
 const BUILTIN_WALLPAPERS = [
-  { id: 'builtin-nebula', name: 'Purple Nebula', svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900"><defs><radialGradient id="a" cx="28%" cy="22%" r="90%"><stop stop-color="#42216d"/><stop offset=".55" stop-color="#7b3fa8"/><stop offset="1" stop-color="#120e1c"/></radialGradient><radialGradient id="b" cx="78%" cy="76%" r="62%"><stop stop-color="#d8b4fe" stop-opacity=".7"/><stop offset="1" stop-color="#d8b4fe" stop-opacity="0"/></radialGradient></defs><rect width="1600" height="900" fill="url(#a)"/><ellipse cx="1260" cy="700" rx="640" ry="430" fill="url(#b)"/></svg>' },
-  { id: 'builtin-aurora', name: 'Lavender Aurora', svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900"><defs><linearGradient id="a" x2="1" y2="1"><stop stop-color="#120c1e"/><stop offset="1" stop-color="#33205a"/></linearGradient><linearGradient id="b" x2="0" y2="1"><stop stop-color="#c084fc" stop-opacity=".8"/><stop offset="1" stop-color="#c084fc" stop-opacity="0"/></linearGradient></defs><rect width="1600" height="900" fill="url(#a)"/><path d="M0 660Q300 330 660 560T1600 400V900H0Z" fill="url(#b)" opacity=".8"/><path d="M0 810Q420 500 820 700T1600 560V900H0Z" fill="#8b5cf6" opacity=".18"/></svg>' },
-  { id: 'builtin-grid', name: 'Light Grid', svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900"><defs><linearGradient id="a" x2="1" y2="1"><stop stop-color="#150f22"/><stop offset="1" stop-color="#2b1b46"/></linearGradient><pattern id="g" width="80" height="80" patternUnits="userSpaceOnUse"><path d="M80 0H0V80" fill="none" stroke="#c084fc" stroke-opacity=".22" stroke-width="2"/></pattern></defs><rect width="1600" height="900" fill="url(#a)"/><rect width="1600" height="900" fill="url(#g)"/><circle cx="800" cy="450" r="330" fill="#a855f7" opacity=".14"/></svg>' },
-  { id: 'builtin-peaks', name: 'Purple Peaks', svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900"><defs><linearGradient id="a" y2="1"><stop stop-color="#241640"/><stop offset="1" stop-color="#100c18"/></linearGradient></defs><rect width="1600" height="900" fill="url(#a)"/><circle cx="1180" cy="230" r="120" fill="#e9d5ff" opacity=".2"/><path d="M0 720 320 360 570 620 920 280 1280 640 1600 400V900H0Z" fill="#4c2a73"/><path d="M0 810 420 540 760 760 1100 500 1600 780V900H0Z" fill="#2b1a44"/></svg>' },
-  { id: 'builtin-bokeh', name: 'Soft Bokeh', svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900"><defs><radialGradient id="a" cx="50%" cy="45%"><stop stop-color="#2e1b4d"/><stop offset="1" stop-color="#0e0b15"/></radialGradient></defs><rect width="1600" height="900" fill="url(#a)"/><g fill="#e9d5ff"><circle cx="260" cy="200" r="112" opacity=".1"/><circle cx="560" cy="640" r="170" opacity=".08"/><circle cx="980" cy="260" r="140" opacity=".12"/><circle cx="1320" cy="660" r="200" opacity=".07"/><circle cx="820" cy="440" r="70" opacity=".16"/></g></svg>' },
+  { id: 'builtin-grid', name: 'Syntax Grid', svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"></svg>' },
 ].map(item => ({ ...item, url: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(item.svg), builtin: true }));
 
 const BROWSER_PREFS_KEY = 'syntax.preferences.v1';
@@ -732,7 +784,7 @@ const BROWSER_WALL_KEY = 'syntax.wallpapers.v1';
 const BROWSER_EXTERNAL_KEY = 'syntax.external.v1';
 const BROWSER_STORAGE_ERROR = 'Browser storage is full or unavailable';
 const SYNENTER_HASH = 'ce69920810de83d0459c669909f1108b0d476c63fc9edb1a9d505573c521959d';
-const browserDefaults = { rpc: true, motion: true, snow: true, theme: 'purple', tray: true, startup: true, desktop_defaults: 1, offset_source: 'theo', LockF: true, auto_update: true, external_enabled: false, stream_proof: false, wallpaper: 'builtin-grid', wallpaper_name: 'Light Grid', wallpaper_tint: true, custom_color: '', menu_opacity: 1 };
+const browserDefaults = { rpc: true, motion: true, snow: true, potato: false, square_corners: false, theme: 'purple', tray: true, startup: true, desktop_defaults: 1, offset_source: 'theo', offset_url: 'https://vacapi.blockyai.codes/fflags.hpp', LockF: true, auto_update: true, external_enabled: false, stream_proof: false, wallpaper: 'builtin-grid', wallpaper_name: 'Syntax Grid', wallpaper_tint: true, custom_color: '', menu_opacity: 1 };
 
 function browserPrefs() {
   try {
@@ -829,15 +881,16 @@ function browserApi() {
         capabilities: { auto_update: false, external: true }, external: { enabled: prefs.external_enabled, acknowledged: true, running: false, supported: true, path: '' },
         dump: {}, configs: { state: 'offline' }, window_active: true, custom: browserCustom(prefs) });
     },
-    save_preferences: (rpc, motion, snow, theme, tray, startup, LockF, auto_update, external_enabled, stream_proof, wallpaper, custom_color, menu_opacity, wallpaper_tint = null) => {
+    save_preferences: (rpc, motion, snow, theme, tray, startup, LockF, auto_update, external_enabled, stream_proof, wallpaper, custom_color, menu_opacity, wallpaper_tint = null, potato = null, square_corners = null) => {
       const previous = browserPrefs();
       const values = { ...previous, rpc: !!rpc, motion: !!motion, snow: snow !== false, theme: theme || previous.theme,
-        tray: !!tray, startup: !!startup, LockF: LockF !== false, auto_update: auto_update === null || auto_update === undefined ? previous.auto_update : !!auto_update,
+        tray: !!tray, startup: !!startup, LockF: LockF !== false, potato: potato === null || potato === undefined ? previous.potato === true : potato === true, auto_update: auto_update === null || auto_update === undefined ? previous.auto_update : !!auto_update,
         external_enabled: external_enabled === null || external_enabled === undefined ? previous.external_enabled : !!external_enabled, stream_proof: !!stream_proof,
         wallpaper: wallpaper === null || wallpaper === undefined ? previous.wallpaper : String(wallpaper || ''),
         wallpaper_tint: wallpaper_tint === null || wallpaper_tint === undefined ? previous.wallpaper_tint : wallpaper_tint !== false,
         custom_color: /^#[a-f0-9]{6}$/i.test(custom_color || '') ? custom_color.toLowerCase() : '',
-        menu_opacity: Number(menu_opacity) >= .5 && Number(menu_opacity) <= 1 ? Number(menu_opacity) : 1 };
+        menu_opacity: Number(menu_opacity) >= .5 && Number(menu_opacity) <= 1 ? Number(menu_opacity) : 1,
+        square_corners: square_corners === null || square_corners === undefined ? previous.square_corners === true : square_corners === true };
       values.wallpaper_name = (browserWallpaperList().suggestions.concat(browserImports().map(item => ({ id: item.id, name: item.name }))).find(item => (item.id || item.file) === values.wallpaper) || {}).name || '';
       if (!browserSavePrefs(values)) return { ok: false, error: BROWSER_STORAGE_ERROR };
       return ok({ preferences: values, custom: browserCustom(values), menu_opacity: values.menu_opacity });
@@ -875,7 +928,7 @@ function browserApi() {
     show_main_window: () => ok(), complete_startup: () => ok(), minimize_window: () => ok(), close_window: () => ok(),
     open_discord: () => { window.open('https://discord.gg/98HWke3zMg', '_blank', 'noopener,noreferrer'); return ok(); },
     open_release: () => { window.open('https://github.com/Astraliscute/Syntax/releases/latest', '_blank', 'noopener,noreferrer'); return ok(); },
-    open_catalog_source: () => { window.open('https://offsets.imtheo.lol/fflags.hpp', '_blank', 'noopener,noreferrer'); return ok(); },
+    open_catalog_source: () => { window.open('https://vacapi.blockyai.codes/fflags.hpp', '_blank', 'noopener,noreferrer'); return ok(); },
     check_updates: () => ({ ok: false, error: 'Update checks require the desktop app' }),
     install_update: () => ({ ok: false, error: 'Update installation requires the desktop app' }),
     get_catalog: () => ok({ items: [], count: 0, total: 0, page: 0, more: false, revision: 0 }),
@@ -938,6 +991,8 @@ const paths = {
   bookmark: 'M6 3h12v18l-6-4-6 4V3z',
   console: 'M7 8.5 10.5 12 7 15.5M13.5 15.5H18',
   settings: 'm9 3-1 3-3 1 1 3-2 2 2 2-1 3 3 1 1 3h6l1-3 3-1-1-3 2-2-2-2 1-3-3-1-1-3H9zm3 6a3 3 0 1 0 0 6 3 3 0 0 0 0-6',
+  hammer: 'M14 4l6 6-2 2-6-6m-4 4 4-4 6 6-4 4m-6-6L3 21m0 0h5l8-8-5-5-8 8v5z',
+  toolbox: 'M3 8h18v13H3zM8 8V5h8v3M3 13h18M10 13v2h4v-2',
   heart: 'M20.8 4.6a5.5 5.5 0 0 0-7.8 0l-1 1-1-1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z',
   community: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M16 3a4 4 0 0 1 0 8m6 10v-2a4 4 0 0 0-3-3.87M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z',
   discord: 'M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z',
@@ -961,7 +1016,7 @@ const icon = name => {
 };
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const button = (label, action, image = '', style = '') => `<button class="btn ${style}" data-action="${action}">${image ? icon(image) : ''}${label}</button>`;
-const titles = { flags: 'FFlags', browse: 'Browse FFlags', external: 'External', presets: 'Saved Presets', scc: 'Presets', community: 'Community FFlags', 'global-settings': 'GlobalSettings', logs: 'Console', settings: 'Settings', credits: 'Credits' };
+const titles = { flags: 'FFlags', browse: 'Browse FFlags', external: 'External', presets: 'Saved Presets', scc: 'Presets', community: 'Community FFlags', mods: 'Mods', logs: 'Console', settings: 'Settings', credits: 'Credits' };
 const stateNames = { waiting: 'Waiting for Roblox', settling: 'Roblox is starting', pending: 'Ready to apply', paused: 'Lock FFlags is paused', applying: 'Applying your FFlags', restoring: 'Restoring original FFlags', 'un-injected': 'FFlags un-injected', 'restore-failed': 'Some FFlags could not be restored', ready: 'Roblox is ready', connecting: 'Connecting to Roblox', active: 'Roblox connected', partial: 'Some FFlags need attention', error: 'Could not connect to Roblox', unsupported: 'Available on Windows' };
 const rowNames = { applied: 'Applied', missing: 'Offset unavailable', failed: 'Not applied', disabled: 'Disabled', waiting: 'Pending', unknown: 'Choose type', unsupported: 'Live string replacement unsupported' };
 const typeNames = { bool: 'Bool', int: 'Int', float: 'Float', string: 'String', log: 'Log', unknown: 'Type' };
@@ -969,14 +1024,14 @@ const updateNames = { unconfigured: '', checking: 'Checking', available: 'Update
 const app = {
   version: 'v2.1', updateSeen: '', updateDismissed: '',
   page: window.syntaxInitialPage === 'external' && window.syntaxPreferences.synenter === true ? 'external' : 'flags', rows: [], presets: [], revision: -1, status: { state: 'waiting', flags: {} },
-  settings: { rpc: true, motion: true, snow: true, theme: 'purple', tray: true, startup: true, offset_source: 'theo', LockF: true, auto_update: true, external_enabled: false, stream_proof: false, wallpaper: 'builtin-grid', wallpaper_name: 'Light Grid', wallpaper_tint: true, custom_color: '', menu_opacity: 1, ...window.syntaxPreferences }, update: { state: 'unconfigured' },
+    settings: { rpc: true, motion: true, snow: true, potato: false, square_corners: false, theme: 'purple', tray: true, startup: true, offset_source: 'theo', LockF: true, auto_update: true, external_enabled: false, stream_proof: false, wallpaper: 'builtin-grid', wallpaper_name: 'Syntax Grid', wallpaper_tint: true, custom_color: '', menu_opacity: 1, ...window.syntaxPreferences }, update: { state: 'unconfigured' },
   capabilities: { auto_update: false, external: false }, external: { enabled: false, running: false, supported: false, path: '' }, externalEnabling: false,
   logs: [], logId: 0, query: '', filter: 'all', limit: 100,
   loaded: false, ready: false, opening: false, startupDelayed: false, startupState: { state: 'connecting', message: 'Loading...', completed: 0, total: 4 }, polling: null, modal: null, returnFocus: null,
   presetRevision: -1, libraryCatalogRevision: -1, catalogRevision: -1, draft: null, community: [], dump: {}, offsets: {}, configs: {}, windowActive: true, rowsPending: false,
   wallpaperFile: null, wallpaperUrl: '', wallpaperItems: [], wallpaperSuggestions: [], wallpaperBusy: false, wallpapersLoaded: false,
   catalog: { items: [], count: 0, total: 0, page: 0, more: false, query: '', loading: false, loaded: false, error: '', serial: 0, sourceRevision: -1 },
-  globalSettings: { items: [], owners: [], types: ['bool', 'int', 'float', 'string', 'token'], path: '', error: '', exists: false, loaded: false, query: '' },
+  mods: { cap: 60, path: '', error: '', loaded: false },
 };
 const content = document.getElementById('content');
 let catalogTimer;
@@ -998,6 +1053,9 @@ let wallpaperLoad = null;
 let wallpaperVersion = 0;
 let appearanceKey = '';
 let appearanceLogo = 'purple';
+let pageTransitionPending = false;
+let snowColorKey = '';
+let opacityEffectKey = '';
 let wallpaperTintKey = '';
 let wallpaperGridItems = null;
 let wallpaperGridFile = '';
@@ -1057,7 +1115,7 @@ async function api(method, ...args) {
 async function act(method, args = [], message = '') {
   const result = await api(method, ...args);
   if (result?.ok) {
-    if (message) toast(message);
+    if (message) toast(result.warning ? `${message} · ${result.warning}` : message, !!result.warning);
     await poll(true);
   } else if (!result?.cancelled) toast(result?.error || 'Operation failed', true);
   return result;
@@ -1070,11 +1128,16 @@ function head(title, actions = '', count = '') {
 function switchPage(page) {
   if (!titles[page] || page === 'external' && app.settings.synenter !== true) return;
   if (app.page === 'external' && page !== 'external') stopExternalView();
+  const tabs = [...document.querySelectorAll('.navbtn[data-page]:not([hidden])')];
+  const from = tabs.findIndex(tab => tab.dataset.page === app.page);
+  const to = tabs.findIndex(tab => tab.dataset.page === page);
+  document.documentElement.style.setProperty('--page-shift', to > from ? '-22px' : '22px');
+  pageTransitionPending = from !== to;
   app.page = page;
   render();
   if (page === 'presets' || page === 'scc') refreshPresets();
   if (page === 'community') refreshCommunity();
-  if (page === 'global-settings') refreshGlobalSettings();
+  if (page === 'mods') refreshMods();
   content.scrollTop = 0;
 }
 
@@ -1089,8 +1152,9 @@ function render() {
     element.classList.toggle('active', element.dataset.page === app.page);
     element.setAttribute('aria-current', element.dataset.page === app.page ? 'page' : 'false');
   });
-  const pages = { flags: flagsPage, browse: browsePage, external: externalPage, presets: presetsPage, scc: presetsPage, community: communityPage, 'global-settings': globalSettingsPage, settings: settingsPage, credits: creditsPage, logs: logsPage };
-  content.innerHTML = `<div class="page">${pages[app.page]()}</div>`;
+  const pages = { flags: flagsPage, browse: browsePage, external: externalPage, presets: presetsPage, scc: presetsPage, community: communityPage, mods: modsPage, settings: settingsPage, credits: creditsPage, logs: logsPage };
+  content.innerHTML = `<div class="page${pageTransitionPending ? ' page-transition' : ''}">${pages[app.page]()}</div>`;
+  pageTransitionPending = false;
   if (app.page === 'flags') {
     renderRows();
   }
@@ -1117,13 +1181,6 @@ function flagsPage() {
   return head('FFlags', button('Un-Inject', 'uninject', 'close') + button('Apply', 'apply', 'check', 'primary') + button('Import', 'import', 'upload') + button('Add FFlag', 'add', 'plus'), app.rows.length) + `
     <div class="manager-grid">
       <div class="manager-main">
-        <div class="quickbar">
-          <label>${icon('monitor')}Resolution<select class="select" id="quick-resolution" aria-label="Resolution">
-            <option value="">Select</option><option value="37">144p</option><option value="77">240p</option>
-            <option value="230">360p</option><option value="410">480p</option><option value="922">720p</option><option value="2074">1080p</option>
-          </select></label>
-          <div class="actions"><label>Lock FFlags<button class="toggle" role="switch" aria-label="Lock FFlags" aria-checked="${app.settings.LockF !== false}" data-preference="LockF"></button></label><button class="btn ghost" data-quick="fps-boost">${icon('bolt')}FPS Boost</button><button class="btn ghost" data-quick="remove-textures">${icon('layers')}No Textures</button></div>
-        </div>
         <section class="tablepanel">
           <div class="tabletoolbar"><div class="tabletitle">FFlags <span class="count" id="table-count">0</span>${button('Debloat', 'debloat', 'bolt', 'small ghost')}${button('Add prefixes', 'prefixes', '', 'small ghost')}</div>
             <label class="search">${icon('search')}<input id="flag-search" type="search" placeholder="Search FFlags" aria-label="Search FFlags" value="${esc(app.query)}"></label>
@@ -1297,12 +1354,11 @@ function presetsPage() {
 function settingsPage() {
   const toggle = (key, label, disabled = false) => `<div class="settingrow"><span>${label}</span><button class="toggle large" role="switch" aria-label="${label}" aria-checked="${app.settings[key]}" data-preference="${key}" ${disabled ? 'disabled' : ''}></button></div>`;
   return head('Settings') + `<div class="settingsgrid">
-    <section class="card customize-card"><div class="cardhead">${icon('heart')}<h2>Customize</h2></div><div class="cardbody customize-grid">
+    <section class="card customize-card"><div class="cardhead"><h2>Customize</h2></div><div class="cardbody customize-grid">
       <div id="wallpaper-controls" aria-busy="${app.wallpaperBusy}">
-        <div class="settingrow"><span>Background photo</span><div class="actions"><button class="btn small" data-action="wallpaper-upload" ${app.wallpaperBusy ? 'disabled' : ''}>${icon('upload')}${app.wallpaperBusy ? 'Saving…' : 'Choose image'}</button><button class="btn small ghost" data-action="wallpaper-remove" ${app.wallpaperBusy || !app.settings.wallpaper ? 'disabled' : ''}>Remove</button></div></div>
+        <div class="settingrow"><span>Wallpaper</span><div class="actions"><button class="btn small" data-action="wallpaper-upload" ${app.wallpaperBusy ? 'disabled' : ''}>${icon('upload')}${app.wallpaperBusy ? 'Saving…' : 'Choose image'}</button><button class="btn small ghost" data-action="wallpaper-remove" ${app.wallpaperBusy || !app.settings.wallpaper || app.settings.wallpaper === 'builtin-grid' ? 'disabled' : ''}>Remove</button></div></div>
         <input type="file" id="wallpaper-file" accept="image/png,image/jpeg,image/webp" hidden>
         <div class="wallpaper-grid" id="wallpaper-grid"><p class="muted">Loading wallpapers…</p></div>
-        <div class="settingrow"><span>Match menu color</span><button class="toggle large" role="switch" aria-label="Match menu color" aria-checked="${app.settings.wallpaper_tint !== false}" data-preference="wallpaper_tint"></button></div>
       </div>
       <div class="customize-colors">
         <label class="settingrow"><span>Color theme</span><select class="select" id="theme-select">${[...themeNames, 'custom'].map(theme => `<option value="${theme}" ${app.settings.theme === theme ? 'selected' : ''}>${theme[0].toUpperCase() + theme.slice(1)}</option>`).join('')}</select></label>
@@ -1311,21 +1367,23 @@ function settingsPage() {
       </div>
     </div></section>
     <div class="settings-column">
-    <section class="card"><div class="cardhead">${icon('settings')}<h2>Appearance</h2></div><div class="cardbody">${toggle('snow', 'Snowfall')}${toggle('motion', 'Animations')}${toggle('rpc', 'Discord Presence')}</div></section>
-    <section class="card"><div class="cardhead">${icon('flag')}<h2>Offsets</h2></div><div class="cardbody">
-      <label class="settingrow"><span>Source</span><select class="select" id="offset-source"><option value="theo" ${app.settings.offset_source === 'theo' ? 'selected' : ''}>theo (automatic)</option><option value="local" ${app.settings.offset_source === 'local' ? 'selected' : ''}>Local dump</option></select></label>
+    <section class="card"><div class="cardhead"><h2>Appearance</h2></div><div class="cardbody">${toggle('LockF', 'Lock FFlags')}${toggle('snow', 'Snowfall')}${toggle('motion', 'Animations')}${toggle('rpc', 'Discord Presence')}${toggle('potato', 'Potato mode')}${toggle('square_corners', 'Disable rounded corners')}<p class="update-label" id="potato-note">Flat theme background with effects and animations disabled.</p></div></section>
+    <section class="card"><div class="cardhead"><h2>Offsets</h2></div><div class="cardbody">
+      <label class="settingrow"><span>Source</span><select class="select" id="offset-source"><option value="theo" ${app.settings.offset_source === 'theo' ? 'selected' : ''}>VAC (automatic)</option><option value="local" ${app.settings.offset_source === 'local' ? 'selected' : ''}>Local dump</option></select></label>
       <div class="actions"><span class="actions" id="local-offset-actions" ${app.settings.offset_source === 'local' ? '' : 'hidden'}>${button('Dump offsets', 'dump-offsets', 'download')}${button('Cancel', 'dump-cancel')}</span>${button('Refresh', 'sync', 'refresh')}</div>
-      <p class="update-label" id="dump-status" ${app.settings.offset_source === 'local' ? '' : 'hidden'}></p><p class="update-label" id="offset-source-detail">${app.settings.offset_source === 'local' ? 'Use offsets from your local dump.' : 'Your Roblox version is detected automatically. Matching offsets load from theo.'}</p>
+      <label class="settingrow"><span>Custom FFlags URL</span><input class="input mono" id="offset-url" value="${esc(app.settings.offset_url || '')}" placeholder="https://example.com/fflags.hpp" spellcheck="false"></label>
+      <div class="actions">${button('Use custom URL', 'offset-url-save', 'link')}</div>
+      <p class="update-label" id="dump-status" ${app.settings.offset_source === 'local' ? '' : 'hidden'}></p><p class="update-label" id="offset-source-detail">${app.settings.offset_source === 'local' ? 'Use offsets from your local dump.' : 'Your Roblox version is detected automatically. Matching offsets load from VAC.'}</p>
       <div class="hr"></div>${button('Check FFlags', 'validate', 'check')}
     </div></section>
     </div>
     <div class="settings-column">
-    <section class="card"><div class="cardhead">${icon('refresh')}<h2>Updates</h2></div><div class="cardbody">${toggle('auto_update', 'Automatic updates')}
+    <section class="card"><div class="cardhead"><h2>Updates</h2></div><div class="cardbody">${toggle('auto_update', 'Automatic updates')}
       <div class="actions">${button('Check updates', 'updates', 'refresh')}<button class="btn primary hidden" id="update-install" data-action="update-install">Update now</button><button class="btn hidden" id="release-open" data-action="release">Open release</button></div><div class="update-label" id="release-status"></div>
       <p class="update-label">Checks updates every 30 second dont worry</p>
       <div class="hr"></div><div class="actions">${button('Refresh configs', 'configs-refresh', 'refresh')}</div><div class="update-label" id="configs-status"></div>
     </div></section>
-    <section class="card"><div class="cardhead">${icon('monitor')}<h2>Windows</h2></div><div class="cardbody">${toggle('tray', 'Minimize to tray')}${toggle('startup', 'Run at startup')}${toggle('stream_proof', 'Stream Proof')}
+    <section class="card"><div class="cardhead"><h2>Windows</h2></div><div class="cardbody">${toggle('tray', 'Minimize to tray')}${toggle('startup', 'Run at startup')}${toggle('stream_proof', 'Stream Proof')}
     </div></section>
     </div>
   </div>`;
@@ -1337,7 +1395,11 @@ async function loadWallpapers(force = false) {
   if (wallpaperLoad) return wallpaperLoad;
   const version = wallpaperVersion;
   wallpaperLoad = (async () => {
-    const result = await api('list_wallpapers');
+    let result = await api('list_wallpapers');
+    if (result.ok && String(result.current || '').startsWith('builtin-') && result.current !== 'builtin-grid') {
+      const grid = await api('select_wallpaper', 'builtin-grid');
+      if (grid.ok) result = grid;
+    }
     if (version !== wallpaperVersion) return;
     if (result.ok) setWallpaper(result);
     else {
@@ -1351,13 +1413,14 @@ async function loadWallpapers(force = false) {
 function setWallpaper(result, name = '') {
   app.wallpapersLoaded = true;
   app.wallpaperFile = result.current || '';
-  app.wallpaperUrl = result.url || '';
-  const suggestions = (result.suggestions || []).map(item => ({ ...item, file: item.file || item.id, builtin: true }));
+  app.wallpaperUrl = app.wallpaperFile === 'builtin-grid' ? '' : result.url || '';
+  const suggestions = (result.suggestions || []).filter(item => (item.file || item.id) === 'builtin-grid').map(item => ({ ...item, file: item.file || item.id, name: 'Syntax Grid', builtin: true }));
   const uploads = (result.wallpapers || []).map(item => ({ ...item, builtin: false }));
   app.wallpaperSuggestions = suggestions;
-  app.wallpaperItems = [...suggestions.map(item => ({ ...item, selected: item.file === app.wallpaperFile })), ...uploads.map(item => ({ ...item, selected: item.selected || item.file === app.wallpaperFile }))];
+  const activeUpload = uploads.find(item => item.file === app.wallpaperFile);
+  app.wallpaperItems = [...suggestions.map(item => ({ ...item, selected: item.file === app.wallpaperFile })), ...(activeUpload ? [{ ...activeUpload, selected: true }] : [])];
   app.settings.wallpaper = app.wallpaperFile;
-  app.settings.wallpaper_name = app.wallpaperFile ? result.name || name || app.wallpaperItems.find(item => item.file === app.wallpaperFile)?.name || app.settings.wallpaper_name : '';
+  app.settings.wallpaper_name = app.wallpaperFile === 'builtin-grid' ? 'Syntax Grid' : app.wallpaperFile ? result.name || name || app.wallpaperItems.find(item => item.file === app.wallpaperFile)?.name || app.settings.wallpaper_name : '';
   applyWallpaper();
   renderWallpapers();
 }
@@ -1379,7 +1442,7 @@ function renderWallpapers() {
   const grid = document.getElementById('wallpaper-grid');
   if (!grid) return;
   if (wallpaperGridItems === app.wallpaperItems && wallpaperGridFile === app.wallpaperFile && grid.dataset.rendered === 'true') { updateWallpaperBusy(); return; }
-  grid.innerHTML = app.wallpaperItems.length ? app.wallpaperItems.map(item => `<button class="wallpaper-item ${item.selected ? 'selected' : ''}" data-wallpaper="${esc(item.file)}" data-builtin="${item.builtin === true}" aria-pressed="${item.selected}" ${app.wallpaperBusy ? 'disabled' : ''}><img src="${item.url}" alt="" loading="lazy" decoding="async"><span>${esc(item.name)}</span>${item.selected ? '<b>✓</b>' : ''}</button>`).join('') : '<p class="muted">No saved wallpapers yet.</p>';
+  grid.innerHTML = app.wallpaperItems.length ? app.wallpaperItems.map(item => `<button class="wallpaper-item ${item.selected ? 'selected' : ''}" data-wallpaper="${esc(item.file)}" data-builtin="${item.builtin === true}" aria-pressed="${item.selected}" ${app.wallpaperBusy ? 'disabled' : ''}>${item.builtin ? '<span class="wallpaper-thumb-grid"><em class="wallpaper-grid-mark">&gt;_</em></span>' : `<img src="${item.url}" alt="" loading="lazy" decoding="async">`}<span>${esc(item.name)}</span>${item.selected ? '<b>✓</b>' : ''}</button>`).join('') : '<p class="muted">No wallpaper selected.</p>';
   grid.dataset.rendered = 'true';
   wallpaperGridItems = app.wallpaperItems;
   wallpaperGridFile = app.wallpaperFile;
@@ -1391,7 +1454,7 @@ function updateWallpaperBusy() {
   const upload = document.querySelector('[data-action="wallpaper-upload"]');
   if (upload) { upload.disabled = app.wallpaperBusy; upload.innerHTML = icon('upload') + (app.wallpaperBusy ? 'Saving…' : 'Choose image'); }
   const remove = document.querySelector('[data-action="wallpaper-remove"]');
-  if (remove) remove.disabled = app.wallpaperBusy || !app.settings.wallpaper;
+  if (remove) remove.disabled = app.wallpaperBusy || !app.settings.wallpaper || app.settings.wallpaper === 'builtin-grid';
   document.querySelectorAll('[data-wallpaper]').forEach(element => { element.disabled = app.wallpaperBusy; });
 }
 
@@ -1451,8 +1514,11 @@ function syncPreferences() {
     const key = element.dataset.preference;
     element.setAttribute('aria-checked', String(app.settings[key] === true));
   });
+  const opacity = document.getElementById('menu-opacity');
+  if (opacity) opacity.disabled = app.settings.potato === true;
   const navigation = document.querySelector('[data-page="external"]');
   if (navigation) navigation.hidden = app.settings.synenter !== true;
+  document.documentElement.classList.toggle('square-corners', app.settings.square_corners === true);
 }
 
 window.syntaxExternalUnlocked = () => {
@@ -1900,7 +1966,7 @@ function updateJobs() {
   const offsetSource = document.getElementById('offset-source-detail');
   if (offsetSource) {
     const local = app.offsets.source === 'local' || app.settings.offset_source === 'local';
-    const label = [local ? 'Local dump' : 'theo', app.offsets.message, app.offsets.version].filter(Boolean).join(' · ');
+    const label = [local ? 'Local dump' : 'VAC', app.offsets.message, app.offsets.version].filter(Boolean).join(' · ');
     if (offsetSource.textContent !== label) offsetSource.textContent = label;
     const select = document.getElementById('offset-source');
     if (select && select !== document.activeElement) select.value = app.settings.offset_source;
@@ -1920,6 +1986,23 @@ function updateJobs() {
     external.textContent = !app.external.supported ? 'External is available on Windows' : !app.external.enabled ? 'External is off' : app.external.state === 'ready' ? `Players: ${app.external.players || 0}` : app.external.message || labels[app.external.state] || (app.external.running ? 'External is on' : 'Opening External…');
     external.title = [app.external.version, app.external.path].filter(Boolean).join('\n');
   }
+}
+
+function modsPage() {
+  const data = app.mods;
+  return head('Mods') + `<section class="card"><div class="cardhead"><h2>FPS Unlocker</h2></div><div class="cardbody">
+    <p class="update-label">Sets <span class="mono">FramerateCap</span> in Roblox's GlobalBasicSettings file.</p>
+    <label class="settingrow"><span>FPS cap</span><input class="input mono" id="fps-cap" type="number" min="30" max="1000" step="1" value="${esc(data.cap)}"></label>
+    <div class="actions">${button('Apply FPS cap', 'mods-fps-save', 'check', 'primary')}</div>
+    <p class="update-label">Close Roblox before applying the change.</p>
+  </div></section>`;
+}
+
+async function refreshMods() {
+  const result = await api('get_fps_cap');
+  if (result.ok) Object.assign(app.mods, result, { loaded: true });
+  else Object.assign(app.mods, { loaded: true, error: result.error || 'FPS cap unavailable' });
+  if (app.page === 'mods') render();
 }
 
 async function updateStartup() {
@@ -2350,6 +2433,18 @@ async function init() {
 
 function updateEffects() {
   document.body.classList.toggle('no-motion', !app.settings.motion);
+  const potato = app.settings.potato === true;
+  document.body.classList.toggle('potato', potato);
+  const snowColor = menuColor();
+  if (snowColor !== snowColorKey) { snowColorKey = snowColor; window.snowfall?.setColor(snowColor); }
+  if (app.ready) {
+    const opacity = potato ? 1 : Number(app.settings.menu_opacity ?? 1);
+    const opacityKey = `${potato}:${opacity}`;
+    if (opacityKey !== opacityEffectKey) {
+      opacityEffectKey = opacityKey;
+      Promise.resolve(api('apply_menu_opacity', opacity)).catch(() => {});
+    }
+  }
   const customActive = app.settings.theme === 'custom';
   const color = /^#[a-f0-9]{6}$/i.test(app.settings.custom_color) ? app.settings.custom_color.toLowerCase() : '#b09bc9';
   const key = `${app.settings.theme}:${color}`;
@@ -2387,7 +2482,7 @@ function updateEffects() {
     if (favicon && favicon.href !== logo) favicon.href = logo;
   }
   updateWallpaperTint();
-  window.snowfall?.setEnabled(app.ready && app.settings.snow);
+  window.snowfall?.setEnabled(app.ready && app.settings.snow && !potato);
   if (app.ready && app.settings.synenter === true && app.external.enabled && app.page === 'external' && app.windowActive && !document.hidden) {
     if (!externalView) startExternalView();
   } else if (externalView) stopExternalView();
@@ -2502,7 +2597,7 @@ function savePreferences(patch) {
   pendingPreferences = { ...pendingPreferences, ...patch };
   const operation = preferenceQueue.then(async () => {
     const next = { ...app.settings, ...patch };
-    const result = await api('save_preferences', next.rpc, next.motion, next.snow, next.theme, next.tray, next.startup, next.LockF !== false, next.auto_update !== false, next.external_enabled === true, next.stream_proof === true, null, next.custom_color ?? '', next.menu_opacity ?? 1, next.wallpaper_tint !== false);
+    const result = await api('save_preferences', next.rpc, next.motion, next.snow, next.theme, next.tray, next.startup, next.LockF !== false, next.auto_update !== false, next.external_enabled === true, next.stream_proof === true, null, next.custom_color ?? '', next.menu_opacity ?? 1, next.wallpaper_tint !== false, next.potato === true, next.square_corners === true);
     if (result.ok) {
       mergePreferences({ ...next, ...(result.preferences || {}) });
       if ('external_enabled' in patch) {
@@ -2644,6 +2739,7 @@ const actions = {
   more: () => { app.limit += 100; renderRows(); },
   'catalog-refresh': () => fetchCatalog(true), 'catalog-more': () => fetchCatalog(false, true),
   'catalog-source': () => api('open_catalog_source'),
+  'offset-url-save': async () => { const result = await act('set_offset_url', [document.getElementById('offset-url')?.value || ''], 'Custom offsets URL saved'); if (result.ok) { app.settings.offset_url = result.url; } },
   prefixes: async () => { const result = await act('add_prefixes'); if (result.ok) toast(`${result.changed} prefixes added · ${result.unresolved} need a type`); },
   'configs-refresh': () => act('refresh_configs'),
   'wallpaper-upload': () => document.getElementById('wallpaper-file')?.click(),
@@ -2655,6 +2751,7 @@ const actions = {
   'update-install': () => act('install_update'),
   sync: async () => { const result = await act('sync_offsets'); if (result.ok) { toast('Offsets refreshed'); fetchCatalog(); } },
   validate: async () => { const result = await act('validate_flags'); if (result.ok) toast(result.missing.length ? `${result.missing.length} unavailable FFlags` : 'FFlags checked', !!result.missing.length); },
+  'mods-fps-save': async () => { const result = await act('set_fps_cap', [Number(document.getElementById('fps-cap')?.value)], 'FPS cap saved'); if (result.ok) { app.mods.cap = result.cap; } },
   'global-refresh': refreshGlobalSettings, 'global-add': addGlobalSettingModal,
   'clear-logs': () => { app.logs = []; renderLogs(); },
   'copy-logs': async () => {
@@ -2864,7 +2961,6 @@ document.addEventListener('change', async event => {
     try { const result = await act('set_flag_type', [element.dataset.type, element.value]); if (!result.ok) renderRows(); }
     finally { element.disabled = false; }
   }
-  if (element.id === 'quick-resolution' && element.value) await act('add_flag', ['DFIntDebugDynamicRenderKiloPixels', element.value], 'Resolution saved');
   if (element.hasAttribute('data-global-value')) {
     pageEdits.delete(pageEditKey(element));
     element.classList.remove('dirty');
@@ -2951,11 +3047,11 @@ document.addEventListener('drop', async event => {
   dropOverlay.classList.remove('active');
   if (!app.ready || app.modal) return toast('Close the dialog first', true);
   const files = [...event.dataTransfer.files];
-  if (!files.length || files.length > 32 || files.some(file => !file.name.toLowerCase().endsWith('.json'))) return toast('Drop JSON files only', true);
-  if (files.reduce((total, file) => total + file.size, 0) > 4 * 1024 * 1024) return toast('JSON is too large', true);
+  if (!files.length || files.length > 32 || files.some(file => !/\.(json|txt)$/i.test(file.name))) return toast('Drop JSON or TXT files only', true);
+  if (files.reduce((total, file) => total + file.size, 0) > 4 * 1024 * 1024) return toast('Import files are too large', true);
   try {
     const documents = await Promise.all(files.map(async file => ({ name: file.name, content: await file.text() })));
-    await act('import_flag_documents', [documents], 'JSON imported');
+    await act('import_flag_documents', [documents], 'FFlags imported');
   } catch { toast('Import failed', true); }
 });
 

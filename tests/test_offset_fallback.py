@@ -76,7 +76,7 @@ class AutomaticDumpTests(unittest.TestCase):
         self.assertEqual(self.store.snapshot()['count'], 4)
         self.assertTrue((self.store.directory / 'latest.json').is_file())
         self.processes[0].close.assert_called_once_with()
-        self.assertEqual(self.get.call_args.args[0], 'https://offsets.imtheo.lol/' + VERSION + '/fflags.hpp')
+        self.assertEqual(self.get.call_args.args[0], syntax.THEO_URL)
 
     def test_valid_theo_offsets_do_not_open_or_dump_a_process(self):
         self.get.side_effect = None

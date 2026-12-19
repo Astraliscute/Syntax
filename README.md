@@ -96,12 +96,12 @@ accumulation.
 ## Offsets and Built-In Offset Dumper
 
 Syntax detects the running Roblox version, or the newest complete local
-installation when Roblox is closed, and requests that version from theo. If
-theo has no matching offsets, Syntax waits for that exact Roblox build to be
+installation when Roblox is closed, and requests that version from VAC. If
+VAC's latest file has no matching offsets, Syntax tells you to update Roblox and waits for that exact Roblox build to be
 running and uses its read-only, in-app FFlag dumper. The dump is checked against
 the live process's PE version, timestamp, and image size before it is used.
 Other builds are never substituted. The automatic source appears in Settings;
-the selected `theo (automatic)` preference stays unchanged, and automatic dumps
+the selected `VAC (automatic)` preference stays unchanged, and automatic dumps
 do not show a toast, console entry, or manual dump status.
 
 Offsets are cached in an isolated system temporary directory for the current
