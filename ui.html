@@ -2482,7 +2482,7 @@ function updateEffects() {
     if (favicon && favicon.href !== logo) favicon.href = logo;
   }
   updateWallpaperTint();
-  window.snowfall?.setEnabled(app.ready && app.settings.snow && !potato);
+  window.snowfall?.setEnabled(app.ready && app.settings.snow && !potato && app.windowActive);
   if (app.ready && app.settings.synenter === true && app.external.enabled && app.page === 'external' && app.windowActive && !document.hidden) {
     if (!externalView) startExternalView();
   } else if (externalView) stopExternalView();
