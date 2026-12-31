@@ -279,6 +279,27 @@ test('hidden snowfall pauses and resumes with one loop while preserving accumula
   assert.deepEqual(result, { stopped: true, resumed: true, released: true, bankRetained: true });
 });
 
+test('inactive window releases the snow canvas and restores accumulated snow', async page => {
+  const result = await page.evaluate(() => {
+    app.settings.snow = true;
+    app.settings.potato = false;
+    updateEffects();
+    const snow = window.snowfall;
+    snow.banks.fill(9);
+    const active = { enabled: snow.enabled, width: snow.canvas.width };
+    window.syntaxWindowActive(false);
+    const hidden = { enabled: snow.enabled, width: snow.canvas.width, frame: snow.frame };
+    app.windowActive = true;
+    updateEffects();
+    const restored = { enabled: snow.enabled, width: snow.canvas.width, banks: [...snow.banks].every(value => value > 8) };
+    snow.setEnabled(false);
+    return { active, hidden, restored };
+  });
+  assert.equal(result.active.enabled, true);
+  assert.deepEqual(result.hidden, { enabled: false, width: 1, frame: 0 });
+  assert.deepEqual(result.restored, { enabled: true, width: result.active.width, banks: true });
+});
+
 test('top navigation reveals the hovered label and pushes following icons', async page => {
   await page.evaluate(() => { app.settings.motion = true; switchPage('flags'); });
   await page.mouse.move(600, 200);

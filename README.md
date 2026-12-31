@@ -93,6 +93,10 @@ Snow accumulates above the connection status bar and follows changes to the
 window and status bar size. Hidden windows pause the animation and retain the
 accumulation.
 
+Minimizing Syntax or closing it to the tray also releases the snow canvas, asks
+WebView2 for its low memory level, and returns idle application memory to
+Windows. Restoring the window switches everything back.
+
 ## Offsets and Built-In Offset Dumper
 
 Syntax detects the running Roblox version, or the newest complete local

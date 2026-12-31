@@ -1,4 +1,5 @@
 from collections import Counter, OrderedDict, deque
+from collections.abc import Set
 from concurrent.futures import Future
 from contextlib import contextmanager
 import array
@@ -26,11 +27,18 @@ import webbrowser
 import xml.etree.ElementTree as ET
 import zipfile
 from urllib.parse import urlparse
-import requests
 import hashlib
 import faulthandler
 import logging
 from logging.handlers import RotatingFileHandler
+
+class LazyRequests:
+
+    def __getattr__(self, name):
+        import requests as module
+        return getattr(module, name)
+
+requests = LazyRequests()
 
 def application_build_id():
     path = Path(sys.executable if getattr(sys, 'frozen', False) else __file__)
@@ -206,6 +214,9 @@ def parse_theo(text):
     container = re.search('namespace\\s+FFlagList\\s*\\{([^{}]*)\\}', text, re.S)
     layout = {name: int(rva, 16) for name, rva in SOURCE_OFFSET_RE.findall(container.group(1))} if container else {}
     return validate_offsets({'schema': 1, 'source': 'theo', 'version': versions.pop() if versions else '', 'flags': flags, 'layout': layout, 'created': time.time()})
+
+def copy_offsets(document):
+    return {key: value.copy() if isinstance(value, dict) else value for key, value in document.items()}
 
 def matches_identity(document, identity):
     if document.get('source') == 'local':
@@ -407,7 +418,7 @@ class OffsetStore:
                 return document
             key = version
             if not force and key in self._cached and time.monotonic() - self._at.get(key, 0) < 600:
-                document = validate_offsets(copy.deepcopy(self._cached[key]))
+                document = validate_offsets(copy_offsets(self._cached[key]))
                 if document['version'] == version and document['source'] == source:
                     self._status(state='ready', message='Offsets ready', source=source, count=len(document['flags']))
                     return document
@@ -439,7 +450,7 @@ class OffsetStore:
             self._failures.pop(key, None)
             self._status(state='ready', message='Offsets ready', source=source, count=len(document['flags']))
             self.revision += 1
-            return copy.deepcopy(document)
+            return copy_offsets(document)
 
     def set_url(self, url):
         url = normalize_offset_url(url)
@@ -4085,7 +4096,7 @@ class ExternalEngine:
                         self.explorer = self.explorer_tree.snapshot()
                 state['explorer'] = self.explorer
                 state['selected'] = self.selected
-        except (OSError, ValueError, TypeError, RuntimeError, requests.RequestException) as error:
+        except (OSError, ValueError, TypeError, RuntimeError) as error:
             if self.memory:
                 self.memory.enable_writes(False)
             if self.cache:
@@ -4601,6 +4612,8 @@ class ExternalMenuWindow:
             self.native.user.UnhookWindowsHookEx(self.hook)
             self.hook = 0
 
+OVERLAY_STRIP_ROWS = 64
+
 class ExternalOverlay:
 
     def __init__(self, input_window=0):
@@ -4674,8 +4687,10 @@ class ExternalOverlay:
                 raise OSError('Overlay buffer failed')
             self.previous = native.gdi.SelectObject(self.dc, self.bitmap)
             self.size = size
-        pixels = (image if image.mode == 'RGBa' else image.convert('RGBa')).tobytes('raw', 'BGRa')
-        ctypes.memmove(self.bits, pixels, len(pixels))
+        for top in range(0, size[1], OVERLAY_STRIP_ROWS):
+            strip = image.crop((0, top, size[0], min(size[1], top + OVERLAY_STRIP_ROWS)))
+            pixels = (strip if strip.mode == 'RGBa' else strip.convert('RGBa')).tobytes('raw', 'BGRa')
+            ctypes.memmove(self.bits.value + top * size[0] * 4, pixels, len(pixels))
         destination = wintypes.POINT(rectangle[0], rectangle[1])
         source = wintypes.POINT(0, 0)
         dimensions = native.Size(*size)
@@ -5959,6 +5974,36 @@ def native_window_handle(native):
         return int(handle)
     except (TypeError, ValueError, OverflowError):
         return int(handle.ToInt64())
+
+def set_browser_memory(window, active):
+    native = getattr(window, 'native', None)
+    if sys.platform != 'win32' or native is None:
+        return
+
+    def apply():
+        try:
+            from Microsoft.Web.WebView2.Core import CoreWebView2MemoryUsageTargetLevel as Level
+            core = None if native.IsDisposed else native.webview.CoreWebView2
+            if core is not None:
+                core.MemoryUsageTargetLevel = Level.Normal if active else Level.Low
+        except Exception as error:
+            logging.getLogger('syntax').info('Browser memory: %s', error)
+    try:
+        from System import Action
+        native.BeginInvoke(Action(apply))
+    except Exception as error:
+        logging.getLogger('syntax').info('Browser memory: %s', error)
+
+def trim_process_memory():
+    import gc
+    gc.collect()
+    if sys.platform != 'win32':
+        return
+    trim = ctypes.WinDLL('kernel32').SetProcessWorkingSetSize
+    trim.argtypes = [wintypes.HANDLE, ctypes.c_size_t, ctypes.c_size_t]
+    trim.restype = wintypes.BOOL
+    unlimited = ctypes.c_size_t(-1).value
+    trim(wintypes.HANDLE(-1), unlimited, unlimited)
 
 def round_window(window):
     if sys.platform != 'win32' or window.native is None:
@@ -7362,7 +7407,6 @@ class FlagDefaults:
         self.cancel = threading.Event()
         self.lock = threading.RLock()
         self.values = {}
-        self.suffixes = {}
         self.checked = -math.inf
         self.error = ''
 
@@ -7371,7 +7415,7 @@ class FlagDefaults:
         document = config_json(content)
         if not isinstance(document, dict) or not 1 <= len(document) <= MAX_OFFSETS:
             raise ValueError('Invalid flag defaults')
-        values = {}
+        values, shared = {}, {}
         for name, value in document.items():
             if not isinstance(name, str) or not NAME_RE.fullmatch(name) or value is None or isinstance(value, (dict, list)):
                 continue
@@ -7379,7 +7423,7 @@ class FlagDefaults:
                 continue
             text = str(value).lower() if isinstance(value, bool) else str(value)
             if len(text.encode('utf-8')) <= 4096:
-                values[name] = text
+                values[name] = shared.setdefault(text, text)
         if not values:
             raise ValueError('Empty flag defaults')
         return values
@@ -7408,10 +7452,7 @@ class FlagDefaults:
                     values = self.parse(read_limited(self.path, DOWNLOAD_MAX_BYTES))
                 except (OSError, ValueError):
                     values = {}
-            suffixes = {}
-            for name in values:
-                suffixes.setdefault(source_clean_name(name), []).append(name)
-            self.values, self.suffixes = values, suffixes
+            self.values = values
 
     def find(self, name, prefix=''):
         with self.lock:
@@ -7422,15 +7463,35 @@ class FlagDefaults:
                 return None
             if prefix and prefix + clean in self.values:
                 return prefix + clean, self.values[prefix + clean]
-            matches = self.suffixes.get(clean, ())
+            matches = [name for name in (clean, *(prefix + clean for prefix in SOURCE_PREFIXES))
+                if name in self.values and source_clean_name(name) == clean]
             if len(matches) == 1:
                 return matches[0], self.values[matches[0]]
             return None
 
+class FlagNames(Set):
+
+    def __init__(self, offsets):
+        self.offsets = offsets
+
+    @classmethod
+    def _from_iterable(cls, values):
+        return frozenset(values)
+
+    def __contains__(self, name):
+        return isinstance(name, str) and (any(prefix + name in self.offsets for prefix in PREFIXES)
+            or name in self.offsets and not name.startswith(PREFIXES))
+
+    def __iter__(self):
+        return iter({flag_parts(name)[1] for name in self.offsets})
+
+    def __len__(self):
+        return len({flag_parts(name)[1] for name in self.offsets})
+
 class OffsetCatalog:
 
     def __init__(self, get=None, store=None):
-        self._get = get or requests.get
+        self._get = get
         self.store = store
         self._lock = threading.RLock()
         self._names = []
@@ -7466,7 +7527,7 @@ class OffsetCatalog:
         self._offsets = offsets
         self.version = document.get('version', '')
         self._names = sorted(offsets, key=str.casefold)
-        self.known_names = frozenset(flag_parts(name)[1] for name in self._names)
+        self.known_names = FlagNames(offsets)
         self.revision += 1
         self._at = time.monotonic()
 
@@ -7528,10 +7589,11 @@ def validate_lua_source(source):
 def verify_lua_assets(resources):
     directory = Path(resources) / 'lua-vm'
     manifest = config_json(read_limited(directory / 'manifest.json', 16384))
-    runtime = read_limited(directory / 'luau-web.js', 4 * 1024 * 1024).decode('utf-8')
+    runtime = read_limited(directory / 'luau-web.js', 4 * 1024 * 1024)
     expected = '8bc7435d4818aad5ab0a2ad942730e574e8634d9b084ac834868610cc3623e24'
-    if manifest.get('schema') != 1 or manifest.get('sha256') != expected or hashlib.sha256(runtime.encode()).hexdigest() != expected:
+    if manifest.get('schema') != 1 or manifest.get('sha256') != expected or hashlib.sha256(runtime).hexdigest() != expected:
         raise ValueError('Invalid Luau runtime')
+    runtime = runtime.decode('utf-8')
     if runtime.count('var getHeapMax=()=>2147483648') != 2:
         raise ValueError('Invalid Luau memory contract')
     worker = read_limited(directory / 'worker.js', 131072).decode('utf-8')
@@ -7541,7 +7603,6 @@ def verify_lua_assets(resources):
             raise ValueError('Luau license missing')
     return {'runtime': runtime, 'worker': worker, 'bootstrap': bootstrap}
 
-@lru_cache(maxsize=1)
 def load_lua_assets():
     return verify_lua_assets(RESOURCES)
 
@@ -7557,9 +7618,9 @@ def render_html(settings=None, initial_page='flags'):
         preferences['wallpaper_tint'] = settings['wallpaper_tint']
     if settings.get('synenter') is True:
         preferences['synenter'] = True
-    preset = builtin_wallpaper(preferences['wallpaper'])
+    preset = builtin_wallpaper_name(preferences['wallpaper'])
     if preset:
-        preferences['wallpaper_name'] = preset['name']
+        preferences['wallpaper_name'] = preset
     elif not preferences['wallpaper']:
         preferences['wallpaper_name'] = ''
     custom = {'color': '', 'accent': '', 'logoTheme': 'purple'}
@@ -7614,14 +7675,12 @@ BUILTIN_WALLPAPER_NAMES = (
 )
 DEFAULT_WALLPAPER, DEFAULT_WALLPAPER_NAME = 'builtin-grid', 'Light Grid'
 
-@lru_cache(maxsize=6)
-def builtin_wallpapers(selected=None):
+@lru_cache(maxsize=1)
+def builtin_wallpapers():
     from io import BytesIO
     from PIL import Image, ImageDraw
     items = []
     for index, (identifier, name) in enumerate(BUILTIN_WALLPAPER_NAMES):
-        if selected is not None and selected != identifier:
-            continue
         image = Image.new('RGB', (960, 540))
         draw = ImageDraw.Draw(image)
         for y in range(540):
@@ -7659,10 +7718,8 @@ def builtin_wallpapers(selected=None):
         items.append({'id': identifier, 'file': identifier, 'name': name, 'url': 'data:image/jpeg;base64,' + base64.b64encode(buffer.getvalue()).decode('ascii')})
     return tuple(items)
 
-def builtin_wallpaper(identifier):
-    if not isinstance(identifier, str):
-        return None
-    return next(iter(builtin_wallpapers(identifier)), None)
+def builtin_wallpaper_name(identifier):
+    return next((name for item, name in BUILTIN_WALLPAPER_NAMES if item == identifier), '')
 
 _wallpaper_cache = OrderedDict()
 _wallpaper_cache_lock = threading.RLock()
@@ -7778,28 +7835,31 @@ def wallpaper_uri(path, thumbnail=False):
         for stale in list(_wallpaper_cache):
             if stale[0] == key[0] and stale[1] != stamp:
                 del _wallpaper_cache[stale]
-        if key in _wallpaper_cache:
+        verified = key in _wallpaper_cache
+        if verified:
             _wallpaper_cache.move_to_end(key)
-            return _wallpaper_cache[key]
+            if thumbnail:
+                return _wallpaper_cache[key]
         raw = read_limited(path, WALLPAPER_LIMIT)
-        try:
-            with Image.open(BytesIO(raw)) as image:
-                wallpaper_image_check(image, ('PNG',))
-                image.verify()
-            with Image.open(BytesIO(raw)) as image:
-                image.load()
-                if thumbnail:
-                    image.thumbnail((160, 90), Image.Resampling.LANCZOS, reducing_gap=3.0)
-                    output = BytesIO()
-                    image.convert('RGB').save(output, format='JPEG', quality=70)
-                    raw = output.getvalue()
-        except (Image.DecompressionBombError, SyntaxError) as error:
-            raise ValueError('Invalid image data') from error
+        if not verified:
+            try:
+                with Image.open(BytesIO(raw)) as image:
+                    wallpaper_image_check(image, ('PNG',))
+                    image.verify()
+                with Image.open(BytesIO(raw)) as image:
+                    image.load()
+                    if thumbnail:
+                        image.thumbnail((160, 90), Image.Resampling.LANCZOS, reducing_gap=3.0)
+                        output = BytesIO()
+                        image.convert('RGB').save(output, format='JPEG', quality=70)
+                        raw = output.getvalue()
+            except (Image.DecompressionBombError, SyntaxError) as error:
+                raise ValueError('Invalid image data') from error
         stat = path.stat()
         if stamp != (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns):
             raise ValueError('Wallpaper changed')
         uri = ('data:image/jpeg;base64,' if thumbnail else 'data:image/png;base64,') + base64.b64encode(raw).decode('ascii')
-        _wallpaper_cache[key] = uri
+        _wallpaper_cache[key] = uri if thumbnail else ''
         size = sum(len(value) for value in _wallpaper_cache.values())
         while len(_wallpaper_cache) > WALLPAPER_CACHE_ENTRIES or size > WALLPAPER_CACHE_LIMIT:
             _, value = _wallpaper_cache.popitem(last=False)
@@ -8020,10 +8080,10 @@ class Settings:
                 except ValueError:
                     self.data['offset_url'] = THEO_URL
                 wallpaper = raw.get('wallpaper', DEFAULT_WALLPAPER)
-                if isinstance(wallpaper, str) and wallpaper.startswith('builtin-') and not builtin_wallpaper(wallpaper):
+                if isinstance(wallpaper, str) and wallpaper.startswith('builtin-') and not builtin_wallpaper_name(wallpaper):
                     wallpaper = DEFAULT_WALLPAPER
                 try:
-                    self.data['wallpaper'] = wallpaper if builtin_wallpaper(wallpaper) else wallpaper_path(wallpaper_directory(self.directory), wallpaper).name if wallpaper else ''
+                    self.data['wallpaper'] = wallpaper if builtin_wallpaper_name(wallpaper) else wallpaper_path(wallpaper_directory(self.directory), wallpaper).name if wallpaper else ''
                 except (OSError, ValueError):
                     self.data['wallpaper'] = ''
                 names = raw.get('wallpaper_names', {})
@@ -8032,8 +8092,8 @@ class Settings:
                         if isinstance(filename, str) and WALLPAPER_NAME_RE.fullmatch(filename) and isinstance(name, str)}
                 if self.data['wallpaper']:
                     filename = self.data['wallpaper']
-                    preset = builtin_wallpaper(filename)
-                    self.data['wallpaper_name'] = preset['name'] if preset else wallpaper_display_name(self.data['wallpaper_names'].get(filename, raw.get('wallpaper_name')), filename)
+                    preset = builtin_wallpaper_name(filename)
+                    self.data['wallpaper_name'] = preset if preset else wallpaper_display_name(self.data['wallpaper_names'].get(filename, raw.get('wallpaper_name')), filename)
                     if not preset:
                         self.data['wallpaper_names'][filename] = self.data['wallpaper_name']
                 else:
@@ -8067,6 +8127,10 @@ class Settings:
     def get(self, key):
         with self.lock:
             return copy.deepcopy(self.data[key])
+
+    def unlocked(self):
+        with self.lock:
+            return self.data.get('synenter') is True
 
     def preferences(self):
         with self.lock:
@@ -8889,7 +8953,7 @@ class Api:
 
     def debloat_flags(self):
         try:
-            self.catalog.entries()
+            self.catalog.refresh()
             names = self.catalog.known_names
             with self.lock:
                 kept = [row for row in self.rows if row['suffix'] in names]
@@ -8903,7 +8967,7 @@ class Api:
             result = self.inspect_flags(content)
             if not result['ok']:
                 return result
-            self.catalog.entries()
+            self.catalog.refresh()
             names = self.catalog.known_names
             kept = [row for row in result['rows'] if row['suffix'] in names]
             return {'ok': True, 'rows': annotate_rows(kept, names), 'removed': len(result['rows']) - len(kept)}
@@ -8912,7 +8976,7 @@ class Api:
 
     def debloat_presets(self, identifier=''):
         try:
-            self.catalog.entries()
+            self.catalog.refresh()
             names = self.catalog.known_names
             with self.lock:
                 presets = copy.deepcopy(self.presets)
@@ -8968,7 +9032,7 @@ class Api:
 
     def validate_flags(self):
         try:
-            self.catalog.entries()
+            self.catalog.refresh()
             available = self.catalog.known_names
             with self.lock:
                 missing = [row['name'] for row in self.rows if row['suffix'] not in available]
@@ -9281,9 +9345,9 @@ class Api:
             raise ValueError('Invalid wallpaper')
         if not filename:
             return {'wallpaper': '', 'wallpaper_name': ''}
-        preset = builtin_wallpaper(filename)
+        preset = builtin_wallpaper_name(filename)
         if preset:
-            return {'wallpaper': filename, 'wallpaper_name': preset['name']}
+            return {'wallpaper': filename, 'wallpaper_name': preset}
         path = wallpaper_path(wallpaper_directory(self.settings.directory), filename)
         wallpaper_uri(path)
         names = self.settings.get('wallpaper_names')
@@ -9300,7 +9364,8 @@ class Api:
                 current = self.settings.get('wallpaper')
                 names = self.settings.get('wallpaper_names')
                 url = ''
-                preset = builtin_wallpaper(current)
+                presets = builtin_wallpapers()
+                preset = next((item for item in presets if item['id'] == current), None)
                 if preset:
                     url = preset['url']
                 elif current:
@@ -9317,7 +9382,7 @@ class Api:
                             'selected': path.name == current, 'url': wallpaper_uri(path, True)})
                     except (OSError, ValueError):
                         continue
-                suggestions = [{**item, 'selected': item['id'] == current, 'builtin': True} for item in builtin_wallpapers()]
+                suggestions = [{**item, 'selected': item['id'] == current, 'builtin': True} for item in presets]
                 return {'ok': True, 'wallpapers': items, 'suggestions': suggestions, 'current': current, 'name': name, 'url': url}
         except (OSError, ValueError) as error:
             return {'ok': False, 'error': error_message(error)}
@@ -9692,12 +9757,19 @@ class Api:
         return {'ok': True}
 
     def set_window_activity(self, active):
-        self.window_active = bool(active)
+        active = bool(active)
+        changed, self.window_active = active != self.window_active, active
+        if active:
+            set_browser_memory(self.window, True)
         if self.window:
             try:
                 self.window.run_js('window.syntaxWindowActive && window.syntaxWindowActive(' + ('true' if active else 'false') + ')')
             except Exception:
                 pass
+        if not active:
+            set_browser_memory(self.window, False)
+            if changed:
+                trim_process_memory()
 
     def close_window(self):
         if self.window:
@@ -9883,16 +9955,15 @@ class ExternalUnlockService:
             while not self.stop.wait(1 / 30):
                 try:
                     if time.monotonic() >= unlock_retry:
-                        if self.app.settings.preferences().get('synenter') is True:
-                            if not self.unlock_input.disabled:
-                                self.unlock_input.shutdown()
-                        else:
-                            self.unlock_input.listen()
-                            sequence = self.unlock_input.take()
-                            if sequence:
-                                result = self.app.unlock_external(sequence)
-                                if not result['ok'] and result['error'] != 'Invalid sequence':
-                                    self.app.log('[!] External unlock: ' + result['error'])
+                        if self.app.settings.unlocked():
+                            self.unlock_input.shutdown()
+                            return
+                        self.unlock_input.listen()
+                        sequence = self.unlock_input.take()
+                        if sequence:
+                            result = self.app.unlock_external(sequence)
+                            if not result['ok'] and result['error'] != 'Invalid sequence':
+                                self.app.log('[!] External unlock: ' + result['error'])
                 except Exception as error:
                     unlock_retry = time.monotonic() + 5
                     self.app.log('[!] Keyboard shortcut: ' + error_message(error))
@@ -9941,6 +10012,7 @@ def main(initial_page='flags', directory=None):
     window.events.closing += app.desktop.closing
     window.events.minimized += lambda: app.set_window_activity(False)
     window.events.restored += lambda: app.set_window_activity(True)
+    window.events.maximized += lambda: app.set_window_activity(True)
     window.events.shown += lambda: app.set_window_activity(True)
     window.events.resized += lambda width, height: round_window(window)
     startup_error = ''
@@ -14048,7 +14120,7 @@ def run_tests():
             before = copy.deepcopy(self.app.presets)
             self.app.save_preset('User sample', '{"FIntExample":"1"}')
             self.app.catalog.known_names = frozenset()
-            with patch.object(self.app.catalog, 'entries', return_value=[]):
+            with patch.object(self.app.catalog, 'refresh'):
                 result = self.app.debloat_presets()
             self.assertTrue(result['ok'])
             self.assertEqual(result['removed'], 1)

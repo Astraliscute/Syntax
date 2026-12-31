@@ -370,13 +370,19 @@ class CustomizeTests(unittest.TestCase):
         self.assertEqual(selected[0]['file'], first['current'])
         self.assertEqual(selected[0]['name'], first['name'])
 
-    def test_warm_gallery_avoids_image_and_base64_work(self):
+    def test_warm_gallery_reuses_thumbnails_without_decoding(self):
         expected = self.upload()
         with patch.object(Image, 'open', side_effect=AssertionError('Decoded cached image')), \
-                patch.object(syntax, 'read_limited', side_effect=AssertionError('Read cached image')), \
-                patch.object(base64, 'b64encode', side_effect=AssertionError('Encoded cached image')):
+                patch.object(syntax, 'read_limited', wraps=syntax.read_limited) as read:
             for _ in range(5):
                 self.assertEqual(self.app.list_wallpapers(), expected)
+        self.assertEqual(read.call_count, 5)
+
+    def test_gallery_cache_never_retains_full_images(self):
+        expected = self.upload()
+        cached = list(syntax._wallpaper_cache.values())
+        self.assertNotIn(expected['url'], cached)
+        self.assertIn(expected['wallpapers'][0]['url'], cached)
 
     def test_cache_invalidates_when_file_changes(self):
         first = self.upload()
