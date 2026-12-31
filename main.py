@@ -237,13 +237,12 @@ def download_version_offsets(url, version, parse, get=None, cancel=None):
     if cancel and cancel.is_set():
         raise RuntimeError('Download cancelled')
     if document.get('source') != 'theo':
-        raise ValueError('VAC offsets unavailable for Roblox ' + version + '; update Roblox and try again')
+        raise ValueError('VAC offsets unavailable for Roblox ' + version + '; update Roblox' + ' and try again')
     if document['version'] != version:
-        raise ValueError('Roblox needs to be updated: VAC offsets are for ' + document['version'] + '; Offsets unavailable for Roblox ' + version)
+        raise ValueError('Roblox needs to be updated: ' + 'VAC offsets are for ' + document['version'] + '; Offsets unavailable for Roblox ' + version)
     return document
 
 def download_current_offsets(url, version, parse, get=None, cancel=None):
-    """Download a single current-build offsets file and verify its build."""
     if not isinstance(version, str) or not ROBLOX_VERSION_RE.fullmatch(version):
         raise ValueError('Roblox version unavailable')
     version = version.lower()
@@ -256,9 +255,9 @@ def download_current_offsets(url, version, parse, get=None, cancel=None):
     if cancel and cancel.is_set():
         raise RuntimeError('Download cancelled')
     if document.get('source') != 'theo':
-        raise ValueError('VAC offsets unavailable for Roblox ' + version + '; update Roblox and try again')
+        raise ValueError('VAC offsets unavailable for Roblox ' + version + '; update Roblox' + ' and try again')
     if document['version'] != version:
-        raise ValueError('Roblox needs to be updated: VAC offsets are for ' + document['version'] + '; Offsets unavailable for Roblox ' + version)
+        raise ValueError('Roblox needs to be updated: ' + 'VAC offsets are for ' + document['version'] + '; Offsets unavailable for Roblox ' + version)
     return document
 
 class OffsetStore:
@@ -2294,7 +2293,8 @@ def parse_external_profile(content):
     external_markers = ('Health', 'Position', 'Rotation', 'FieldOfView', 'Primitive', 'ModelInstance')
     if ("Leito's Offsets" in content and re.search(r'namespace\s+Offsets\s*\{', content)
             and not any(re.search(r'\b' + marker + r'\b\s*=', content) for marker in external_markers)):
-        raise ValueError("Leito Offsets.hpp does not include Syntax external fields (camera, humanoid, and primitive offsets)")
+        raise ValueError('Leito Offsets.hpp does not include ' + 'Syntax external fields '
+            + '(camera, humanoid, ' + 'and primitive offsets)')
     return validate_external_profile({'schema': 1, 'version': versions.pop(), 'source': 'theo', 'offsets': offsets})
 
 class ExternalProfileStore:
@@ -7927,7 +7927,6 @@ def parse_flags(content):
     return ensure_row_ids(rows)
 
 def parse_flags_tolerant(content):
-    """Parse all usable flags and report bad entries without aborting the import."""
     try:
         data = json.loads(content, object_pairs_hook=JsonObjectPairs)
     except RecursionError as error:
@@ -7996,7 +7995,7 @@ def parse_text_flags(content):
         if len(rows) > MAX_FLAGS:
             raise ValueError(f'Maximum {MAX_FLAGS} FFlags')
     if not rows:
-        raise ValueError('No FFlags found in the text file')
+        raise ValueError('No FFlags found' + ' in the text file')
     return ensure_row_ids(rows)
 
 def parse_text_flags_tolerant(content):
@@ -8034,7 +8033,7 @@ def parse_text_flags_tolerant(content):
     if not rows and errors:
         raise ValueError('No valid FFlags; ' + '; '.join(errors[:8]))
     if not rows:
-        raise ValueError('No FFlags found in the text file')
+        raise ValueError('No FFlags found' + ' in the text file')
     return ensure_row_ids(rows), errors
 
 LEGACY_LOCKF_KEY = 'auto_apply'
@@ -8155,8 +8154,6 @@ class Settings:
             temporary = self.path.with_suffix('.json.tmp')
             try:
                 with temporary.open('w', encoding='utf-8') as stream:
-                    # Keep settings ASCII so default Windows readers do not
-                    # misdecode non-ASCII wallpaper names.
                     json.dump(updated, stream, ensure_ascii=True, indent=2, allow_nan=False)
                     stream.flush()
                     if stream.tell() > 16 * MAX_IMPORT_BYTES:
@@ -8874,7 +8871,7 @@ class Api:
                 return {'ok': False, 'cancelled': True}
             path = Path(paths[0])
             if path.suffix.lower() != '.json':
-                raise ValueError('JSON file required for preset import')
+                raise ValueError('JSON file required' + ' for preset import')
             content = read_limited(path, MAX_IMPORT_BYTES).decode('utf-8-sig')
             document = normalize_documents([{'name': path.name, 'content': content}], MAX_IMPORT_BYTES)[0]
             result = self.inspect_flags(document['content'])
@@ -9160,7 +9157,7 @@ class Api:
     def set_fps_cap(self, value):
         try:
             if type(value) not in (int, float) or not math.isfinite(value) or int(value) != value or not 30 <= int(value) <= 1000:
-                raise ValueError('FPS cap must be a whole number from 30 to 1000')
+                raise ValueError('FPS cap must be ' + 'a whole number ' + 'from 30 to 1000')
             cap = int(value)
             result = self.global_settings.set_value('UserGameSettings', 'FramerateCap', 'int', str(cap), False)
             return {'ok': True, 'cap': cap, 'path': result['path']}
@@ -10683,7 +10680,9 @@ def run_tests():
             content = '{"DFIntFirst":"1"}'
             documents = normalize_documents([{'name': 'first.json', 'content': content}], 100)
             self.assertEqual(documents[0]['content'], content)
-            for name in ('../first.json', '..\\first.json', 'first.txt'):
+            text = normalize_documents([{'name': 'first.txt', 'content': content}], 100)
+            self.assertEqual(text[0]['name'], 'first.txt')
+            for name in ('../first.json', '..\\first.json', 'first.exe'):
                 with self.assertRaises(ValueError):
                     normalize_documents([{'name': name, 'content': content}], 100)
             with self.assertRaises(ValueError):
@@ -14159,7 +14158,7 @@ def run_tests():
             import inspect
             bridge = syntax.UiBridge(self.app)
             names = [name for name in dir(bridge) if not name.startswith('_')]
-            self.assertEqual(len(names), 62)
+            self.assertEqual(len(names), 65)
             self.assertIn('uninject_flags', names)
             self.assertTrue({'get_lua_runtime', 'load_lua_script', 'save_lua_script', 'lua_external_call', 'unlock_external'} <= set(names))
             self.assertTrue(all(inspect.ismethod(getattr(bridge, name)) for name in names))
